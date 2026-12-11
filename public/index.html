@@ -39,6 +39,7 @@
     .sidebar-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
     .icon-pill-btn { background: #e9edef; border: 1px solid #d1d7db; color: #111b21; font-size: 14px; font-weight: 500; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
     .icon-pill-btn:hover { background: #dce2e6; }
+    .icon-pill-btn.danger { background: #fde8e8; color: #d93025; border-color: #f8b4b4; }
     .icon-pill-btn.danger:hover { background: #d93025; color: #ffffff; border-color: #d93025; }
 
     #offline-banner { display: none; background: #d93025; color: #fff; font-size: 13px; text-align: center; padding: 6px; font-weight: bold; }
@@ -53,13 +54,25 @@
     .tab-btn { flex: 1; padding: 12px; background: none; border: none; color: #54656f; font-weight: bold; font-size: 15px; cursor: pointer; border-bottom: 3px solid transparent; }
     .tab-btn.active { color: #008069; border-bottom-color: #008069; background: #ffffff; }
 
-    .section-label { padding: 9px 16px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.7px; color: #008069; background: #f8fafb; border-bottom: 1px solid #e9edef; }
+    .section-label {
+      padding: 9px 16px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.7px;
+      color: #008069; background: #f8fafb; border-bottom: 1px solid #e9edef;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .mini-link-btn {
+      background: #e9edef; border: 1px solid #d1d7db; color: #111b21;
+      font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 6px; cursor: pointer; text-transform: none; letter-spacing: 0;
+    }
+    .mini-link-btn.danger { background: #d93025; color: #ffffff; border-color: #d93025; }
+
     #chat-list, #status-list { flex: 1; overflow-y: auto; background: #ffffff; }
     #status-list { display: none; }
 
     .chat-item { padding: 14px 16px; border-bottom: 1px solid #f0f2f5; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     .chat-item:hover { background: #f5f6f6; }
     .chat-item.active { background: #e9edef; }
+    .chat-item.selected-row { background: #e6f4ea; }
+    .contact-checkbox { width: 20px; height: 20px; accent-color: #008069; cursor: pointer; flex-shrink: 0; }
     .chat-item-info { display: flex; align-items: center; gap: 12px; overflow: hidden; }
     .chat-item-title { font-size: 16px; font-weight: 600; color: #111b21; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .chat-item-sub { font-size: 13px; color: #54656f; margin-top: 2px; }
@@ -117,6 +130,7 @@
     .msg.theirs { background: #ffffff; border-top-left-radius: 0; }
     .msg.has-reaction { margin-bottom: 12px; }
     .group-sender { font-size: 13px; font-weight: bold; color: #008069; margin-bottom: 4px; }
+    .forwarded-tag { font-size: 12px; font-style: italic; color: #54656f; margin-bottom: 4px; display: flex; align-items: center; gap: 4px; }
     .deleted-text { font-style: italic; color: #667781; }
 
     .view-once-pill {
@@ -137,7 +151,7 @@
       opacity: 0; pointer-events: none; transition: opacity 0.15s;
       display: flex; align-items: center; gap: 4px;
       background: #ffffff; border: 1px solid #d1d7db; padding: 4px 8px; border-radius: 22px;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.16); z-index: 10; flex-shrink: 0;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.16); z-index: 10; flex-shrink: 0; flex-wrap: wrap; max-width: 260px;
     }
     .msg-row:hover .msg-actions, .msg-row.show-actions .msg-actions { opacity: 1; pointer-events: auto; }
     .emoji-opt { background: none; border: none; font-size: 18px; cursor: pointer; padding: 2px; transition: transform 0.1s; }
@@ -360,6 +374,19 @@
     </div>
   </div>
 
+  <!-- Forward Message Modal -->
+  <div id="forward-modal" class="overlay-modal" onclick="closeForwardModal()">
+    <div class="modal-card" onclick="event.stopPropagation()">
+      <h3>↪ Forward Encrypted Message</h3>
+      <input type="text" id="forward-search-input" placeholder="Search contacts or groups..." oninput="renderForwardTargets()" />
+      <div id="forward-targets-list" style="max-height:240px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;"></div>
+      <div class="modal-btns">
+        <button style="background:#e9edef; color:#111b21;" onclick="closeForwardModal()">Cancel</button>
+        <button id="confirm-forward-btn" style="background:#008069; color:#ffffff;" onclick="submitForwardMessage()">Send ↪</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Key Backup & Multi-Device Restore Modal -->
   <div id="key-backup-modal" class="overlay-modal" onclick="this.style.display='none'">
     <div class="modal-card" onclick="event.stopPropagation()">
@@ -432,8 +459,8 @@
   <!-- Post Status Modal -->
   <div id="status-modal" class="overlay-modal">
     <div class="modal-card">
-      <h3>Post 24h Status</h3>
-      <textarea id="status-text-input" rows="3" placeholder="Type a status update..."></textarea>
+      <h3>Post 12h Status</h3>
+      <textarea id="status-text-input" rows="3" placeholder="Type a status update (disappears in 12 hours)..."></textarea>
       <input type="file" id="status-file-input" accept="image/*" />
       <div class="modal-btns">
         <button style="background:#e9edef; color:#111b21;" onclick="document.getElementById('status-modal').style.display='none'">Cancel</button>
@@ -684,17 +711,20 @@
         return { encryptedBlob: new Blob([cipherBuf]), ivB64: this.bufToB64(iv) };
       },
 
-      async decryptMediaUrl(aesKey, mediaUrl, ivB64, mimeType) {
-        const cacheKey = `${mediaUrl}:${ivB64}`;
-        if (this.decryptedMediaCache.has(cacheKey)) return this.decryptedMediaCache.get(cacheKey);
-
+      async decryptMediaBuffer(aesKey, mediaUrl, ivB64) {
         const res = await fetch(mediaUrl);
         const cipherBuf = await res.arrayBuffer();
-        const plainBuf = await crypto.subtle.decrypt(
+        return crypto.subtle.decrypt(
           { name: 'AES-GCM', iv: new Uint8Array(this.b64ToBuf(ivB64)) },
           aesKey,
           cipherBuf
         );
+      },
+
+      async decryptMediaUrl(aesKey, mediaUrl, ivB64, mimeType) {
+        const cacheKey = `${mediaUrl}:${ivB64}`;
+        if (this.decryptedMediaCache.has(cacheKey)) return this.decryptedMediaCache.get(cacheKey);
+        const plainBuf = await this.decryptMediaBuffer(aesKey, mediaUrl, ivB64);
         const blobUrl = URL.createObjectURL(new Blob([plainBuf], { type: mimeType }));
         this.decryptedMediaCache.set(cacheKey, blobUrl);
         return blobUrl;
@@ -728,7 +758,7 @@
     };
 
     // ==========================================
-    // 1. APP STATE, AUTH & PRIVATE CONTACTS
+    // 1. APP STATE, AUTH & SELECTABLE CONTACTS
     // ==========================================
     const socket = io();
     let myDisplayName = '';
@@ -745,6 +775,14 @@
     let editingMsgId = null;
     let pendingDeleteMsg = null;
     let viewOnceMode = false;
+
+    // Selectable Contacts State
+    let contactSelectMode = false;
+    const selectedContacts = new Set();
+
+    // Forward Message State
+    let forwardingMsg = null;
+    const selectedForwardTargets = new Set(); // values like "dm:rahul" or "group:grp_123"
 
     const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
     const msgInput = document.getElementById('msg-input');
@@ -774,9 +812,40 @@
       selectChat('dm', username, displayName);
     });
 
+    function toggleContactSelectMode() {
+      contactSelectMode = !contactSelectMode;
+      selectedContacts.clear();
+      renderSidebar();
+    }
+
+    function toggleSelectContact(username) {
+      if (selectedContacts.has(username)) selectedContacts.delete(username);
+      else selectedContacts.add(username);
+      renderSidebar();
+    }
+
+    function deleteSelectedContacts() {
+      if (selectedContacts.size === 0) return;
+      const count = selectedContacts.size;
+      if (!confirm(`Delete ${count} selected contact${count > 1 ? 's' : ''}?`)) return;
+      selectedContacts.forEach(username => {
+        socket.emit('remove_contact', username);
+        if (activeChat && activeChat.type === 'dm' && activeChat.id === username) {
+          closeMobileChat();
+          document.getElementById('messages').style.display = 'none';
+          document.getElementById('chat-form').style.display = 'none';
+          document.getElementById('header-controls').style.display = 'none';
+          document.getElementById('empty-state').style.display = 'flex';
+        }
+      });
+      selectedContacts.clear();
+      contactSelectMode = false;
+      renderSidebar();
+    }
+
     function removeFriendContact(e, username, displayName) {
       e.stopPropagation();
-      if (!confirm(`Remove ${displayName} from your contact list?`)) return;
+      if (!confirm(`Delete ${displayName} from your contacts?`)) return;
       socket.emit('remove_contact', username);
       if (activeChat && activeChat.type === 'dm' && activeChat.id === username) {
         closeMobileChat();
@@ -785,6 +854,125 @@
         document.getElementById('header-controls').style.display = 'none';
         document.getElementById('empty-state').style.display = 'flex';
       }
+    }
+
+    // ==========================================
+    // FORWARD MESSAGE LOGIC (TEXT & MEDIA E2EE)
+    // ==========================================
+    function openForwardModal(msg) {
+      if (msg.viewOnce) return alert('View-Once messages cannot be forwarded.');
+      forwardingMsg = msg;
+      selectedForwardTargets.clear();
+      document.getElementById('forward-search-input').value = '';
+      renderForwardTargets();
+      document.getElementById('forward-modal').style.display = 'flex';
+    }
+
+    function closeForwardModal() {
+      forwardingMsg = null;
+      selectedForwardTargets.clear();
+      document.getElementById('forward-modal').style.display = 'none';
+    }
+
+    function toggleForwardTarget(targetKey) {
+      if (selectedForwardTargets.has(targetKey)) selectedForwardTargets.delete(targetKey);
+      else selectedForwardTargets.add(targetKey);
+      renderForwardTargets();
+    }
+
+    function renderForwardTargets() {
+      const list = document.getElementById('forward-targets-list');
+      const q = document.getElementById('forward-search-input').value.trim().toLowerCase();
+      list.innerHTML = '';
+
+      const targets = [
+        ...groups.map(g => ({ key: `group:${g.id}`, label: `👥 ${g.name}`, sub: `${g.members.length} members` })),
+        ...friends.filter(f => f.publicKey).map(f => ({ key: `dm:${f.username}`, label: f.displayName, sub: f.online ? 'Online' : 'Contact' }))
+      ].filter(t => !q || t.label.toLowerCase().includes(q));
+
+      if (targets.length === 0) {
+        list.innerHTML = '<div style="font-size:14px; color:#54656f; padding:8px;">No matching contacts or groups.</div>';
+      } else {
+        targets.forEach(t => {
+          const checked = selectedForwardTargets.has(t.key);
+          const row = document.createElement('label');
+          row.style.cssText = `display:flex; align-items:center; justify-content:space-between; padding:10px 12px; border-radius:8px; border:1px solid ${checked ? '#008069' : '#e9edef'}; background:${checked ? '#e6f4ea' : '#f8fafb'}; cursor:pointer;`;
+          row.innerHTML = `
+            <div>
+              <div style="font-weight:600; font-size:15px;">${t.label}</div>
+              <div style="font-size:12px; color:#54656f;">${t.sub}</div>
+            </div>
+            <input type="checkbox" class="contact-checkbox" ${checked ? 'checked' : ''} />
+          `;
+          row.onclick = (e) => { e.preventDefault(); toggleForwardTarget(t.key); };
+          list.appendChild(row);
+        });
+      }
+
+      const btn = document.getElementById('confirm-forward-btn');
+      btn.textContent = selectedForwardTargets.size > 0 ? `Send (${selectedForwardTargets.size}) ↪` : 'Send ↪';
+    }
+
+    async function submitForwardMessage() {
+      if (!forwardingMsg || selectedForwardTargets.size === 0 || !activeChat) return;
+      const btn = document.getElementById('confirm-forward-btn');
+      btn.disabled = true;
+      btn.textContent = 'Encrypting...';
+
+      try {
+        // If message has encrypted media, decrypt the raw bytes once from source chat
+        let plainMediaBuffer = null;
+        if (forwardingMsg.mediaUrl && forwardingMsg.mediaIv) {
+          const sourceAesKey = await getAesKeyForChat(activeChat.type, activeChat.id);
+          if (sourceAesKey) {
+            plainMediaBuffer = await E2EE.decryptMediaBuffer(sourceAesKey, forwardingMsg.mediaUrl, forwardingMsg.mediaIv);
+          }
+        }
+
+        for (const targetKey of selectedForwardTargets) {
+          const [targetType, targetId] = targetKey.split(':');
+          const destAesKey = await getAesKeyForChat(targetType, targetId);
+          if (!destAesKey) continue;
+
+          let newMediaUrl = null;
+          let newMediaIv = null;
+
+          if (plainMediaBuffer) {
+            const { encryptedBlob, ivB64 } = await E2EE.encryptBinary(destAesKey, plainMediaBuffer);
+            const formData = new FormData();
+            formData.append('media', encryptedBlob, 'encrypted.bin');
+            const res = await fetch('/upload', { method: 'POST', body: formData });
+            const data = await res.json();
+            if (res.ok && data.mediaUrl) {
+              newMediaUrl = data.mediaUrl;
+              newMediaIv = ivB64;
+            }
+          }
+
+          const ciphertext = await E2EE.encryptJson(destAesKey, {
+            text: forwardingMsg.text || '',
+            forwarded: true,
+            mimeType: forwardingMsg.mimeType || null
+          });
+
+          socket.emit('send_message', {
+            chatType: targetType,
+            to: targetId,
+            ciphertext,
+            mediaUrl: newMediaUrl,
+            mediaType: newMediaUrl ? forwardingMsg.mediaType : null,
+            mediaIv: newMediaIv,
+            viewOnce: false,
+            ttlSeconds: Number(document.getElementById('ttl-select').value),
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+          });
+        }
+      } catch (e) {
+        alert('Could not forward message.');
+      }
+
+      btn.disabled = false;
+      closeForwardModal();
     }
 
     function urlBase64ToUint8Array(base64String) {
@@ -969,6 +1157,7 @@
         msg.text = plain.text || '';
         msg.replyTo = plain.replyTo || null;
         msg.mimeType = plain.mimeType || null;
+        msg.forwarded = Boolean(plain.forwarded);
       }
       return msg;
     }
@@ -1043,7 +1232,7 @@
       if (groups.length > 0) {
         const grpHeader = document.createElement('div');
         grpHeader.className = 'section-label';
-        grpHeader.textContent = 'Encrypted Groups';
+        grpHeader.innerHTML = '<span>Encrypted Groups</span>';
         list.appendChild(grpHeader);
 
         groups.forEach(g => {
@@ -1069,7 +1258,24 @@
 
       const dmHeader = document.createElement('div');
       dmHeader.className = 'section-label';
-      dmHeader.textContent = 'My Contacts';
+      if (friends.length > 0) {
+        if (contactSelectMode) {
+          dmHeader.innerHTML = `
+            <span>${selectedContacts.size} Selected</span>
+            <div style="display:flex; gap:6px;">
+              ${selectedContacts.size > 0 ? `<button class="mini-link-btn danger" onclick="deleteSelectedContacts()">🗑️ Delete (${selectedContacts.size})</button>` : ''}
+              <button class="mini-link-btn" onclick="toggleContactSelectMode()">Done</button>
+            </div>
+          `;
+        } else {
+          dmHeader.innerHTML = `
+            <span>My Contacts (${friends.length})</span>
+            <button class="mini-link-btn" onclick="toggleContactSelectMode()">☑️ Select</button>
+          `;
+        }
+      } else {
+        dmHeader.innerHTML = '<span>My Contacts</span>';
+      }
       list.appendChild(dmHeader);
 
       if (friends.length === 0) {
@@ -1080,11 +1286,13 @@
       friends.forEach(f => {
         const key = `dm:${f.username}`;
         const isActive = activeChat && activeChat.type === 'dm' && activeChat.id === f.username;
+        const isSelected = selectedContacts.has(f.username);
         const unread = unreadCounts[key] || 0;
         const item = document.createElement('div');
-        item.className = `chat-item ${isActive ? 'active' : ''}`;
+        item.className = `chat-item ${isActive && !contactSelectMode ? 'active' : ''} ${isSelected ? 'selected-row' : ''}`;
         item.innerHTML = `
           <div class="chat-item-info">
+            ${contactSelectMode ? `<input type="checkbox" class="contact-checkbox" ${isSelected ? 'checked' : ''} />` : ''}
             <div class="avatar">${f.avatarUrl ? `<img src="${f.avatarUrl}" />` : f.displayName[0].toUpperCase()}</div>
             <div style="overflow:hidden;">
               <div class="chat-item-title">${f.displayName} ${f.online ? '<span class="dot-online">●</span>' : ''}</div>
@@ -1093,10 +1301,13 @@
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
             ${unread > 0 ? `<span class="badge">${unread}</span>` : ''}
-            <button class="act-btn danger" title="Remove contact" onclick="removeFriendContact(event, '${f.username}', '${f.displayName.replace(/'/g, "\\'")}')">✕</button>
+            ${!contactSelectMode ? `<button class="act-btn danger" title="Delete contact" onclick="removeFriendContact(event, '${f.username}', '${f.displayName.replace(/'/g, "\\'")}')">🗑️</button>` : ''}
           </div>
         `;
-        item.onclick = () => selectChat('dm', f.username, f.displayName);
+        item.onclick = () => {
+          if (contactSelectMode) toggleSelectContact(f.username);
+          else selectChat('dm', f.username, f.displayName);
+        };
         list.appendChild(item);
       });
     }
@@ -1109,11 +1320,11 @@
             <div class="avatar" style="background:#008069; color:#ffffff;">+</div>
             <div>
               <div class="chat-item-title">My Status</div>
-              <div class="chat-item-sub">Tap to add 24h update</div>
+              <div class="chat-item-sub">Tap to add 12h update</div>
             </div>
           </div>
         </div>
-        <div class="section-label">Contacts Updates (24h)</div>
+        <div class="section-label"><span>Contacts Updates (12h)</span></div>
       `;
 
       if (allStatuses.length === 0) {
@@ -1130,7 +1341,7 @@
             <div class="avatar status-ring">${st.displayName[0].toUpperCase()}</div>
             <div>
               <div class="chat-item-title">${st.username === myUsernameKey ? 'My Status' : st.displayName}</div>
-              <div class="chat-item-sub">Today at ${timeStr}</div>
+              <div class="chat-item-sub">Posted at ${timeStr} • 12h expiry</div>
             </div>
           </div>
         `;
@@ -1504,6 +1715,7 @@
         }
 
         const senderHeader = !isMine && activeChat.type === 'group' ? `<div class="group-sender">${msg.fromName}</div>` : '';
+        const forwardedHeader = msg.forwarded ? `<div class="forwarded-tag">↪ Forwarded</div>` : '';
         const quoteHtml = msg.replyTo ? `
           <div class="quoted-msg" onclick="scrollToMessage('${msg.replyTo.id}')">
             <div class="quoted-sender">${msg.replyTo.senderName}</div>
@@ -1541,6 +1753,7 @@
           <div class="msg-actions">
             ${EMOJIS.map(e => `<button type="button" class="emoji-opt" data-emoji="${e}">${e}</button>`).join('')}
             <button type="button" class="act-btn reply-btn" title="Reply">↩</button>
+            ${!msg.viewOnce ? `<button type="button" class="act-btn fwd-btn" title="Forward">↪</button>` : ''}
             <button type="button" class="act-btn pin-btn" title="Pin">📌</button>
             ${isMine && msg.text ? `<button type="button" class="act-btn edit-btn" title="Edit">✏️</button>` : ''}
             <button type="button" class="act-btn danger del-btn" title="Delete">🗑️</button>
@@ -1554,6 +1767,7 @@
         const bubbleHtml = `
           <div class="msg ${isMine ? 'mine' : 'theirs'} ${hasReactions ? 'has-reaction' : ''}">
             ${senderHeader}
+            ${forwardedHeader}
             ${quoteHtml}
             ${mediaHtml}
             ${msg.text ? `<div class="msg-text">${linkify(msg.text)}</div>` : ''}
@@ -1576,6 +1790,9 @@
           btn.onclick = (e) => { e.stopPropagation(); row.classList.remove('show-actions'); toggleReaction(msg.id, btn.dataset.emoji); };
         });
         row.querySelector('.reply-btn').onclick = (e) => { e.stopPropagation(); row.classList.remove('show-actions'); startReply(msg); };
+        if (row.querySelector('.fwd-btn')) {
+          row.querySelector('.fwd-btn').onclick = (e) => { e.stopPropagation(); row.classList.remove('show-actions'); openForwardModal(msg); };
+        }
         row.querySelector('.pin-btn').onclick = (e) => { e.stopPropagation(); row.classList.remove('show-actions'); pinMessage(msg); };
         if (row.querySelector('.edit-btn')) {
           row.querySelector('.edit-btn').onclick = (e) => { e.stopPropagation(); row.classList.remove('show-actions'); startEdit(msg); };
@@ -1622,7 +1839,8 @@
         const newCiphertext = await E2EE.encryptJson(aesKey, {
           text,
           replyTo: target ? target.replyTo : null,
-          mimeType: target ? target.mimeType : null
+          mimeType: target ? target.mimeType : null,
+          forwarded: target ? target.forwarded : false
         });
         socket.emit('edit_message', { chatType: activeChat.type, to: activeChat.id, messageId: editingMsgId, newCiphertext });
       } else {

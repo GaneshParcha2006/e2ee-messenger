@@ -3,84 +3,83 @@ const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
 const fs = require('fs');
-const crypto = require('crypto');
 const multer = require('multer');
+const crypto = require('crypto');
 const Database = require('better-sqlite3');
 const webpush = require('web-push');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, { maxHttpBufferSize: 1e7 });
 
+app.use(express.json());
+
+// ==========================================
+// 1. PERSISTENT STORAGE & SQLITE DATABASE
+// ==========================================
 const DATA_DIR = process.env.DATA_DIR || __dirname;
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
-// ==========================================
-// 1. SQLITE DATABASE & VAPID KEYS
-// ==========================================
-const db = new Database(path.join(DATA_DIR, 'chat.db'));
+const db = new Database(path.join(DATA_DIR, 'messenger.db'));
 db.pragma('journal_mode = WAL');
 
 db.exec(`
-  CREATE TABLE IF NOT EXISTS app_config (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-
   CREATE TABLE IF NOT EXISTS users (
     username TEXT PRIMARY KEY,
     display_name TEXT NOT NULL,
+    pin_salt TEXT NOT NULL,
     pin_hash TEXT NOT NULL,
-    public_key TEXT,
     avatar_url TEXT,
+    public_key TEXT,
     last_seen TEXT
   );
 
   CREATE TABLE IF NOT EXISTS contacts (
     owner_username TEXT NOT NULL,
     contact_username TEXT NOT NULL,
-    added_at INTEGER NOT NULL,
+    added_at TEXT NOT NULL,
     PRIMARY KEY (owner_username, contact_username)
   );
 
   CREATE TABLE IF NOT EXISTS push_subscriptions (
-    endpoint TEXT PRIMARY KEY,
     username TEXT NOT NULL,
+    endpoint TEXT PRIMARY KEY,
     subscription_json TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS groups (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    created_by TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_by TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS group_members (
     group_id TEXT NOT NULL,
     username TEXT NOT NULL,
-    encrypted_group_key TEXT NOT NULL,
-    key_sender TEXT NOT NULL,
+    encrypted_key TEXT,
+    key_sender TEXT,
     PRIMARY KEY (group_id, username)
   );
 
   CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
-    chat_type TEXT NOT NULL DEFAULT 'dm',
+    chat_key TEXT NOT NULL,
+    chat_type TEXT NOT NULL,
     sender TEXT NOT NULL,
-    sender_display TEXT NOT NULL,
+    sender_name TEXT NOT NULL,
     recipient TEXT NOT NULL,
-    ciphertext TEXT DEFAULT '',
+    ciphertext TEXT,
     media_url TEXT,
     media_type TEXT,
     media_iv TEXT,
     view_once INTEGER DEFAULT 0,
     view_once_opened INTEGER DEFAULT 0,
-    reactions TEXT DEFAULT '{}',
-    deleted_for TEXT DEFAULT '[]',
-    is_read INTEGER DEFAULT 0,
-    edited_at INTEGER,
-    deleted_at INTEGER,
+    reactions_json TEXT DEFAULT '{}',
+    read_flag INTEGER DEFAULT 0,
+    edited INTEGER DEFAULT 0,
+    deleted INTEGER DEFAULT 0,
+    hidden_for_json TEXT DEFAULT '[]',
     expires_at INTEGER,
     timestamp TEXT NOT NULL,
     created_at INTEGER NOT NULL
@@ -96,747 +95,729 @@ db.exec(`
     id TEXT PRIMARY KEY,
     username TEXT NOT NULL,
     display_name TEXT NOT NULL,
-    text TEXT DEFAULT '',
+    text TEXT,
     media_url TEXT,
-    bg_color TEXT DEFAULT '#005c4b',
-    viewers TEXT DEFAULT '[]',
-    created_at INTEGER NOT NULL,
-    expires_at INTEGER NOT NULL
+    bg_color TEXT DEFAULT '#008069',
+    viewers_json TEXT DEFAULT '[]',
+    created_at TEXT NOT NULL
   );
 
-  CREATE INDEX IF NOT EXISTS idx_messages_lookup ON messages (chat_type, recipient, created_at);
-  CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages (expires_at);
+  CREATE TABLE IF NOT EXISTS app_config (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
 `);
-
-// Auto-generate & persist VAPID keys for Web Push
-let vapidRow = db.prepare(`SELECT value FROM app_config WHERE key = 'vapid_keys'`).get();
-let vapidKeys;
-if (vapidRow) {
-  vapidKeys = JSON.parse(vapidRow.value);
-} else {
-  vapidKeys = webpush.generateVAPIDKeys();
-  db.prepare(`INSERT INTO app_config (key, value) VALUES ('vapid_keys', ?)`).run(JSON.stringify(vapidKeys));
-}
-webpush.setVapidDetails('mailto:admin@e2ee-messenger.local', vapidKeys.publicKey, vapidKeys.privateKey);
-
-function hashPin(usernameKey, pin) {
-  return crypto.createHash('sha256').update(`${usernameKey}:${String(pin).trim()}`).digest('hex');
-}
-
-// Prepared Statements
-const getUserStmt = db.prepare(`SELECT * FROM users WHERE username = ?`);
-const createUserStmt = db.prepare(`INSERT INTO users (username, display_name, pin_hash, last_seen) VALUES (?, ?, ?, ?)`);
-const updateLastSeenStmt = db.prepare(`UPDATE users SET last_seen = ? WHERE username = ?`);
-const updatePublicKeyStmt = db.prepare(`UPDATE users SET public_key = ? WHERE username = ?`);
-const updateAvatarStmt = db.prepare(`UPDATE users SET avatar_url = ? WHERE username = ?`);
-
-// Private Contact Book Statements
-const addContactStmt = db.prepare(`INSERT OR IGNORE INTO contacts (owner_username, contact_username, added_at) VALUES (?, ?, ?)`);
-const removeContactStmt = db.prepare(`DELETE FROM contacts WHERE owner_username = ? AND contact_username = ?`);
-const getUserContactsStmt = db.prepare(`
-  SELECT u.username, u.display_name, u.public_key, u.avatar_url, u.last_seen
-  FROM contacts c
-  JOIN users u ON c.contact_username = u.username
-  WHERE c.owner_username = ?
-  ORDER BY u.display_name ASC
-`);
-const getReverseContactOwnersStmt = db.prepare(`SELECT owner_username FROM contacts WHERE contact_username = ?`);
-
-const savePushSubStmt = db.prepare(`INSERT OR REPLACE INTO push_subscriptions (endpoint, username, subscription_json) VALUES (?, ?, ?)`);
-const getPushSubsForUserStmt = db.prepare(`SELECT endpoint, subscription_json FROM push_subscriptions WHERE username = ?`);
-const deletePushSubStmt = db.prepare(`DELETE FROM push_subscriptions WHERE endpoint = ?`);
-
-const createGroupStmt = db.prepare(`INSERT INTO groups (id, name, created_by, created_at) VALUES (?, ?, ?, ?)`);
-const getGroupStmt = db.prepare(`SELECT * FROM groups WHERE id = ?`);
-const deleteGroupStmt = db.prepare(`DELETE FROM groups WHERE id = ?`);
-const addGroupMemberStmt = db.prepare(`INSERT OR REPLACE INTO group_members (group_id, username, encrypted_group_key, key_sender) VALUES (?, ?, ?, ?)`);
-const removeSingleGroupMemberStmt = db.prepare(`DELETE FROM group_members WHERE group_id = ? AND username = ?`);
-const clearGroupMembersStmt = db.prepare(`DELETE FROM group_members WHERE group_id = ?`);
-const getUserGroupsStmt = db.prepare(`
-  SELECT g.id, g.name, g.created_by, gm.encrypted_group_key, gm.key_sender
-  FROM groups g JOIN group_members gm ON g.id = gm.group_id
-  WHERE gm.username = ? ORDER BY g.created_at DESC
-`);
-const getGroupMembersStmt = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`);
-
-const insertMsgStmt = db.prepare(`
-  INSERT INTO messages (id, chat_type, sender, sender_display, recipient, ciphertext, media_url, media_type, media_iv, view_once, reactions, deleted_for, is_read, expires_at, timestamp, created_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', '[]', 0, ?, ?, ?)
-`);
-const getDmHistoryStmt = db.prepare(`SELECT * FROM messages WHERE chat_type = 'dm' AND ((sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)) ORDER BY created_at ASC`);
-const getGroupHistoryStmt = db.prepare(`SELECT * FROM messages WHERE chat_type = 'group' AND recipient = ? ORDER BY created_at ASC`);
-const deleteGroupMessagesStmt = db.prepare(`DELETE FROM messages WHERE chat_type = 'group' AND recipient = ?`);
-const getMsgByIdStmt = db.prepare(`SELECT * FROM messages WHERE id = ?`);
-const updateReactionStmt = db.prepare(`UPDATE messages SET reactions = ? WHERE id = ?`);
-const editMsgStmt = db.prepare(`UPDATE messages SET ciphertext = ?, edited_at = ? WHERE id = ? AND sender = ?`);
-const deleteForEveryoneStmt = db.prepare(`UPDATE messages SET ciphertext = '', media_url = NULL, media_type = NULL, media_iv = NULL, deleted_at = ? WHERE id = ? AND sender = ?`);
-const updateDeletedForStmt = db.prepare(`UPDATE messages SET deleted_for = ? WHERE id = ?`);
-const markViewOnceOpenedStmt = db.prepare(`UPDATE messages SET view_once_opened = 1, media_url = NULL, media_iv = NULL WHERE id = ?`);
-const markReadStmt = db.prepare(`UPDATE messages SET is_read = 1 WHERE id = ?`);
-const markDmReadStmt = db.prepare(`UPDATE messages SET is_read = 1 WHERE chat_type = 'dm' AND sender = ? AND recipient = ? AND is_read = 0`);
-const getUnreadDmCountsStmt = db.prepare(`SELECT sender, COUNT(*) as count FROM messages WHERE chat_type = 'dm' AND recipient = ? AND is_read = 0 AND deleted_at IS NULL GROUP BY sender`);
-
-const setPinStmt = db.prepare(`INSERT INTO pinned_messages (chat_key, message_id, pinned_by) VALUES (?, ?, ?) ON CONFLICT(chat_key) DO UPDATE SET message_id = excluded.message_id, pinned_by = excluded.pinned_by`);
-const clearPinStmt = db.prepare(`DELETE FROM pinned_messages WHERE chat_key = ?`);
-const getPinStmt = db.prepare(`SELECT * FROM pinned_messages WHERE chat_key = ?`);
-
-const insertStatusStmt = db.prepare(`INSERT INTO statuses (id, username, display_name, text, media_url, bg_color, viewers, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, '[]', ?, ?)`);
-const getActiveStatusesStmt = db.prepare(`SELECT * FROM statuses WHERE expires_at > ? ORDER BY created_at ASC`);
-const getStatusByIdStmt = db.prepare(`SELECT * FROM statuses WHERE id = ?`);
-const updateStatusViewersStmt = db.prepare(`UPDATE statuses SET viewers = ? WHERE id = ?`);
-const purgeExpiredStatusesStmt = db.prepare(`DELETE FROM statuses WHERE expires_at <= ?`);
-
-const getExpiredMsgsStmt = db.prepare(`SELECT id, chat_type, sender, recipient, media_url FROM messages WHERE expires_at IS NOT NULL AND expires_at <= ?`);
-const purgeExpiredMsgsStmt = db.prepare(`DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= ?`);
 
 // ==========================================
-// 2. ENCRYPTED UPLOADS, HEALTH CHECK, PUSH SW & PWA
+// 2. VAPID KEYS FOR LOCK-SCREEN WEB PUSH
 // ==========================================
-const uploadDir = path.join(DATA_DIR, 'uploads');
-if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+let vapidPub = db.prepare(`SELECT value FROM app_config WHERE key = 'vapid_public'`).get();
+let vapidPriv = db.prepare(`SELECT value FROM app_config WHERE key = 'vapid_private'`).get();
 
-function deleteUploadedFile(mediaUrl) {
-  if (!mediaUrl || !mediaUrl.startsWith('/uploads/')) return;
-  fs.unlink(path.join(uploadDir, path.basename(mediaUrl)), () => {});
+if (!vapidPub || !vapidPriv) {
+  const keys = webpush.generateVAPIDKeys();
+  db.prepare(`INSERT INTO app_config (key, value) VALUES ('vapid_public', ?)`).run(keys.publicKey);
+  db.prepare(`INSERT INTO app_config (key, value) VALUES ('vapid_private', ?)`).run(keys.privateKey);
+  vapidPub = { value: keys.publicKey };
+  vapidPriv = { value: keys.privateKey };
 }
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadDir),
-  filename: (req, file, cb) => cb(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}.enc`)
-});
-
-const upload = multer({ storage, limits: { fileSize: 55 * 1024 * 1024 } });
-
-app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
-app.use('/uploads', express.static(uploadDir));
-
-app.get('/health', (req, res) => {
-  res.status(200).json({ status: 'ok', uptime: Math.floor(process.uptime()) });
-});
-
-app.get('/manifest.json', (req, res) => {
-  res.json({
-    name: 'E2EE Private Messenger',
-    short_name: 'Messenger',
-    start_url: '/',
-    display: 'standalone',
-    background_color: '#111b21',
-    theme_color: '#202c33',
-    icons: [{
-      src: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2300a884'/><text x='50' y='67' font-size='54' text-anchor='middle' fill='%23111b21'>🔐</text></svg>",
-      sizes: '192x192',
-      type: 'image/svg+xml'
-    }]
-  });
-});
-
-app.get('/sw.js', (req, res) => {
-  res.type('application/javascript').send(`
-    self.addEventListener('install', () => self.skipWaiting());
-    self.addEventListener('activate', (e) => e.waitUntil(clients.claim()));
-
-    self.addEventListener('push', (event) => {
-      let data = { title: 'E2EE Messenger', body: '🔐 New encrypted message' };
-      try { if (event.data) data = event.data.json(); } catch (e) {}
-      event.waitUntil(
-        self.registration.showNotification(data.title, {
-          body: data.body,
-          tag: data.tag || 'e2ee-msg',
-          renotify: true
-        })
-      );
-    });
-
-    self.addEventListener('notificationclick', (event) => {
-      event.notification.close();
-      event.waitUntil(
-        clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-          for (const client of list) {
-            if ('focus' in client) return client.focus();
-          }
-          if (clients.openWindow) return clients.openWindow('/');
-        })
-      );
-    });
-  `);
-});
+webpush.setVapidDetails('mailto:admin@e2ee-messenger.local', vapidPub.value, vapidPriv.value);
 
 app.get('/vapid-public-key', (req, res) => {
-  res.json({ publicKey: vapidKeys.publicKey });
+  res.json({ publicKey: vapidPub.value });
 });
+
+function sendPushToUser(username, payloadObj) {
+  const subs = db.prepare(`SELECT endpoint, subscription_json FROM push_subscriptions WHERE username = ?`).all(username);
+  const payloadStr = JSON.stringify(payloadObj);
+
+  for (const row of subs) {
+    try {
+      const sub = JSON.parse(row.subscription_json);
+      webpush.sendNotification(sub, payloadStr).catch((err) => {
+        if (err.statusCode === 410 || err.statusCode === 404) {
+          db.prepare(`DELETE FROM push_subscriptions WHERE endpoint = ?`).run(row.endpoint);
+        }
+      });
+    } catch (e) {}
+  }
+}
+
+// ==========================================
+// 3. EXPRESS & ENCRYPTED BLOB UPLOAD CONFIG
+// ==========================================
+app.use(express.static(path.join(__dirname, 'public')));
+app.use('/uploads', express.static(UPLOADS_DIR));
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, UPLOADS_DIR),
+  filename: (req, file, cb) => {
+    const unique = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
+    const ext = path.extname(file.originalname) || '.bin';
+    cb(null, `${unique}${ext}`);
+  }
+});
+const upload = multer({ storage, limits: { fileSize: 25 * 1024 * 1024 } });
 
 app.post('/upload', upload.single('media'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
   res.json({ mediaUrl: `/uploads/${req.file.filename}` });
 });
 
-async function sendWebPushToUser(targetUsername, title, body, tag = 'e2ee-msg') {
-  const subs = getPushSubsForUserStmt.all(targetUsername);
-  for (const row of subs) {
-    try {
-      await webpush.sendNotification(JSON.parse(row.subscription_json), JSON.stringify({ title, body, tag }));
-    } catch (err) {
-      if (err.statusCode === 404 || err.statusCode === 410) {
-        deletePushSubStmt.run(row.endpoint);
-      }
-    }
-  }
+// ==========================================
+// 4. HELPERS & ACCESS CONTROL
+// ==========================================
+const onlineSockets = new Map(); // usernameKey -> socket.id
+
+function hashPin(pin, salt) {
+  return crypto.scryptSync(pin, salt, 32).toString('hex');
 }
 
-// ==========================================
-// 3. REAL-TIME SOCKET RELAY (SCOPED CONTACTS)
-// ==========================================
-const onlineSockets = new Map();
-
-function emitToUser(usernameKey, event, data) {
-  const sockets = onlineSockets.get(usernameKey);
-  if (sockets) sockets.forEach(sockId => io.to(sockId).emit(event, data));
+function getDmChatKey(userA, userB) {
+  return `dm:${[userA, userB].sort().join('_')}`;
 }
 
-// Sends ONLY the contacts explicitly added by `usernameKey`
-function sendUserContacts(usernameKey) {
-  const myContacts = getUserContactsStmt.all(usernameKey);
-  const formatted = myContacts.map(u => ({
+function isUserOnline(usernameKey) {
+  const sid = onlineSockets.get(usernameKey);
+  return Boolean(sid && io.sockets.sockets.get(sid));
+}
+
+function sendContactsToUser(usernameKey) {
+  const sid = onlineSockets.get(usernameKey);
+  if (!sid) return;
+
+  const rows = db.prepare(`
+    SELECT u.username, u.display_name, u.avatar_url, u.public_key, u.last_seen
+    FROM contacts c
+    JOIN users u ON c.contact_username = u.username
+    WHERE c.owner_username = ?
+    ORDER BY u.display_name COLLATE NOCASE ASC
+  `).all(usernameKey);
+
+  const list = rows.map(u => ({
     username: u.username,
     displayName: u.display_name,
-    publicKey: u.public_key ? JSON.parse(u.public_key) : null,
     avatarUrl: u.avatar_url,
-    lastSeen: u.last_seen,
-    online: onlineSockets.has(u.username) && onlineSockets.get(u.username).size > 0
+    publicKey: u.public_key ? JSON.parse(u.public_key) : null,
+    online: isUserOnline(u.username),
+    lastSeen: u.last_seen
   }));
-  emitToUser(usernameKey, 'user_list', formatted);
+
+  io.to(sid).emit('user_list', list);
 }
 
-// Notify only users who have `targetUserKey` in their contact list
-function notifyContactWatchers(targetUserKey) {
-  const watchers = getReverseContactOwnersStmt.all(targetUserKey);
-  watchers.forEach(w => sendUserContacts(w.owner_username));
+function broadcastPresenceUpdate(changedUsername) {
+  sendContactsToUser(changedUsername);
+  const watchers = db.prepare(`SELECT owner_username FROM contacts WHERE contact_username = ?`).all(changedUsername);
+  watchers.forEach(w => sendContactsToUser(w.owner_username));
 }
 
-function sendStatusesToUser(usernameKey) {
-  const now = Date.now();
-  purgeExpiredStatusesStmt.run(now);
-  const myContactSet = new Set(getUserContactsStmt.all(usernameKey).map(c => c.username));
-  myContactSet.add(usernameKey);
+function getGroupsForUser(usernameKey) {
+  const rows = db.prepare(`
+    SELECT g.id, g.name, g.created_by, gm.encrypted_key, gm.key_sender
+    FROM groups g
+    JOIN group_members gm ON g.id = gm.group_id
+    WHERE gm.username = ?
+  `).all(usernameKey);
 
-  const rows = getActiveStatusesStmt.all(now)
-    .filter(r => myContactSet.has(r.username))
-    .map(r => ({
-      id: r.id,
-      username: r.username,
-      displayName: r.display_name,
-      text: r.text,
-      mediaUrl: r.media_url,
-      bgColor: r.bg_color,
-      viewers: JSON.parse(r.viewers || '[]'),
-      createdAt: r.created_at
-    }));
-  emitToUser(usernameKey, 'status_list', rows);
-}
-
-function broadcastStatusesScoped() {
-  for (const onlineUser of onlineSockets.keys()) {
-    sendStatusesToUser(onlineUser);
-  }
-}
-
-function sendUserGroups(usernameKey) {
-  const groups = getUserGroupsStmt.all(usernameKey).map(g => {
-    const members = getGroupMembersStmt.all(g.id).map(m => m.username);
+  return rows.map(g => {
+    const members = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(g.id).map(r => r.username);
     return {
       id: g.id,
       name: g.name,
       createdBy: g.created_by,
-      encryptedGroupKey: g.encrypted_group_key,
-      keySender: g.key_sender,
-      members
+      members,
+      encryptedGroupKey: g.encrypted_key,
+      keySender: g.key_sender
     };
   });
-  emitToUser(usernameKey, 'group_list', groups);
 }
 
-function formatDbRow(row) {
+function sendGroupsToUser(usernameKey) {
+  const sid = onlineSockets.get(usernameKey);
+  if (sid) io.to(sid).emit('group_list', getGroupsForUser(usernameKey));
+}
+
+function broadcastStatuses() {
+  const cutoff = new Date(Date.now() - 12 * 3600 * 1000).toISOString();
+  const activeStatuses = db.prepare(`SELECT * FROM statuses WHERE created_at > ? ORDER BY created_at DESC`).all(cutoff);
+
+  for (const [viewerKey, sid] of onlineSockets.entries()) {
+    const allowedUsers = new Set([viewerKey]);
+    db.prepare(`SELECT contact_username FROM contacts WHERE owner_username = ?`).all(viewerKey)
+      .forEach(c => allowedUsers.add(c.contact_username));
+
+    const visible = activeStatuses
+      .filter(s => allowedUsers.has(s.username))
+      .map(s => ({
+        id: s.id,
+        username: s.username,
+        displayName: s.display_name,
+        text: s.text,
+        mediaUrl: s.media_url,
+        bgColor: s.bg_color,
+        viewers: JSON.parse(s.viewers_json),
+        createdAt: s.created_at
+      }));
+
+    io.to(sid).emit('status_list', visible);
+  }
+}
+
+function formatMessageRow(row) {
   return {
     id: row.id,
     chatType: row.chat_type,
     from: row.sender,
-    fromName: row.sender_display,
+    fromName: row.sender_name,
     to: row.recipient,
-    ciphertext: row.ciphertext,
-    mediaUrl: row.media_url,
+    ciphertext: row.deleted ? '' : row.ciphertext,
+    mediaUrl: row.deleted || row.view_once_opened ? null : row.media_url,
     mediaType: row.media_type,
-    mediaIv: row.media_iv,
+    mediaIv: row.deleted || row.view_once_opened ? null : row.media_iv,
     viewOnce: Boolean(row.view_once),
     viewOnceOpened: Boolean(row.view_once_opened),
-    reactions: row.reactions ? JSON.parse(row.reactions) : {},
-    read: Boolean(row.is_read),
-    edited: Boolean(row.edited_at),
-    deleted: Boolean(row.deleted_at),
+    reactions: JSON.parse(row.reactions_json || '{}'),
+    read: Boolean(row.read_flag),
+    edited: Boolean(row.edited),
+    deleted: Boolean(row.deleted),
     expiresAt: row.expires_at,
     timestamp: row.timestamp
   };
 }
 
-setInterval(() => {
-  const now = Date.now();
-  const expired = getExpiredMsgsStmt.all(now);
-  if (expired.length > 0) {
-    expired.forEach(msg => deleteUploadedFile(msg.media_url));
-    purgeExpiredMsgsStmt.run(now);
-    expired.forEach(msg => {
-      if (msg.chat_type === 'group') {
-        io.to(`group_${msg.recipient}`).emit('message_expired', { chatId: msg.recipient, messageId: msg.id });
-      } else {
-        emitToUser(msg.sender, 'message_expired', { chatId: msg.recipient, messageId: msg.id });
-        emitToUser(msg.recipient, 'message_expired', { chatId: msg.sender, messageId: msg.id });
-      }
-    });
-  }
-}, 5000);
+function deleteLocalFile(mediaUrl) {
+  if (!mediaUrl) return;
+  const filePath = path.join(UPLOADS_DIR, path.basename(mediaUrl));
+  fs.unlink(filePath, () => {});
+}
 
+// ==========================================
+// 5. SOCKET.IO REAL-TIME ENGINE
+// ==========================================
 io.on('connection', (socket) => {
-  let currentUserKey = null;
-  let currentDisplayName = null;
 
   socket.on('auth', ({ username, pin }) => {
-    const cleanDisplay = (username || '').trim();
+    const cleanName = (username || '').trim();
     const cleanPin = (pin || '').trim();
-    if (!cleanDisplay || !/^\d{4}$/.test(cleanPin)) {
-      socket.emit('auth_error', 'Enter a name and a valid 4-digit numeric PIN.');
-      return;
-    }
 
-    const userKey = cleanDisplay.toLowerCase();
-    const submittedHash = hashPin(userKey, cleanPin);
-    const existingUser = getUserStmt.get(userKey);
+    if (!cleanName || cleanName.length > 24) return socket.emit('auth_error', 'Enter a valid name (1–24 characters).');
+    if (!/^\d{4}$/.test(cleanPin)) return socket.emit('auth_error', 'PIN must be exactly 4 digits.');
 
-    if (existingUser) {
-      if (existingUser.pin_hash !== submittedHash) {
-        socket.emit('auth_error', 'Wrong PIN for this username!');
-        return;
+    const key = cleanName.toLowerCase();
+    const existing = db.prepare(`SELECT * FROM users WHERE username = ?`).get(key);
+
+    if (existing) {
+      const checkHash = hashPin(cleanPin, existing.pin_salt);
+      if (checkHash !== existing.pin_hash) {
+        return socket.emit('auth_error', 'Wrong PIN for this name.');
       }
-      updateLastSeenStmt.run(new Date().toISOString(), userKey);
     } else {
-      createUserStmt.run(userKey, cleanDisplay, submittedHash, new Date().toISOString());
+      const salt = crypto.randomBytes(16).toString('hex');
+      const pinHash = hashPin(cleanPin, salt);
+      db.prepare(`INSERT INTO users (username, display_name, pin_salt, pin_hash, last_seen) VALUES (?, ?, ?, ?, ?)`)
+        .run(key, cleanName, salt, pinHash, new Date().toISOString());
     }
 
-    currentDisplayName = existingUser ? existingUser.display_name : cleanDisplay;
-    currentUserKey = userKey;
+    const userRow = db.prepare(`SELECT * FROM users WHERE username = ?`).get(key);
 
-    if (!onlineSockets.has(currentUserKey)) onlineSockets.set(currentUserKey, new Set());
-    onlineSockets.get(currentUserKey).add(socket.id);
+    const oldSocketId = onlineSockets.get(key);
+    if (oldSocketId && oldSocketId !== socket.id) {
+      const oldSock = io.sockets.sockets.get(oldSocketId);
+      if (oldSock) oldSock.disconnect();
+    }
 
-    getUserGroupsStmt.all(currentUserKey).forEach(g => socket.join(`group_${g.id}`));
+    socket.usernameKey = key;
+    socket.displayName = userRow.display_name;
+    onlineSockets.set(key, socket.id);
+
+    const unreadRows = db.prepare(`
+      SELECT sender, COUNT(*) as cnt FROM messages
+      WHERE chat_type = 'dm' AND recipient = ? AND read_flag = 0 AND deleted = 0
+      GROUP BY sender
+    `).all(key);
+    const unreadMap = {};
+    unreadRows.forEach(r => { unreadMap[r.sender] = r.cnt; });
 
     socket.emit('auth_success', {
-      username: currentUserKey,
-      displayName: currentDisplayName,
-      avatarUrl: existingUser ? existingUser.avatar_url : null
+      username: key,
+      displayName: userRow.display_name,
+      avatarUrl: userRow.avatar_url
     });
-
-    const unreadRows = getUnreadDmCountsStmt.all(currentUserKey);
-    const unreadMap = {};
-    unreadRows.forEach(r => { unreadMap[r.sender] = r.count; });
     socket.emit('unread_summary', unreadMap);
 
-    sendUserGroups(currentUserKey);
-    sendUserContacts(currentUserKey);
-    notifyContactWatchers(currentUserKey);
-    sendStatusesToUser(currentUserKey);
+    sendContactsToUser(key);
+    broadcastPresenceUpdate(key);
+    sendGroupsToUser(key);
+    broadcastStatuses();
   });
 
-  // Add a Friend by Exact Username
-  socket.on('add_contact', (targetUsernameRaw) => {
-    if (!currentUserKey || !targetUsernameRaw) return;
-    const targetKey = targetUsernameRaw.trim().toLowerCase();
-    if (!targetKey || targetKey === currentUserKey) {
-      socket.emit('contact_error', 'You cannot add yourself.');
-      return;
+  // ==========================================
+  // PRIVATE CONTACTS (ADD / REMOVE FRIEND)
+  // ==========================================
+  socket.on('add_contact', (targetInput) => {
+    if (!socket.usernameKey) return;
+    const targetKey = (targetInput || '').trim().toLowerCase();
+    if (!targetKey) return;
+    if (targetKey === socket.usernameKey) {
+      return socket.emit('contact_error', 'You cannot add yourself as a contact.');
     }
 
-    const targetUser = getUserStmt.get(targetKey);
+    const targetUser = db.prepare(`SELECT username, display_name FROM users WHERE username = ?`).get(targetKey);
     if (!targetUser) {
-      socket.emit('contact_error', `User "${targetUsernameRaw.trim()}" does not exist yet.`);
-      return;
+      return socket.emit('contact_error', `No user found with exact username "${targetInput}". Ask your friend to register first.`);
     }
 
-    addContactStmt.run(currentUserKey, targetKey, Date.now());
-    sendUserContacts(currentUserKey);
-    sendStatusesToUser(currentUserKey);
-    socket.emit('contact_added', { username: targetKey, displayName: targetUser.display_name });
+    db.prepare(`INSERT OR IGNORE INTO contacts (owner_username, contact_username, added_at) VALUES (?, ?, ?)`)
+      .run(socket.usernameKey, targetKey, new Date().toISOString());
+
+    sendContactsToUser(socket.usernameKey);
+    broadcastStatuses();
+    socket.emit('contact_added', { username: targetUser.username, displayName: targetUser.display_name });
   });
 
-  // Remove a Friend from Contact List
-  socket.on('remove_contact', (targetUsernameRaw) => {
-    if (!currentUserKey || !targetUsernameRaw) return;
-    const targetKey = targetUsernameRaw.trim().toLowerCase();
-    removeContactStmt.run(currentUserKey, targetKey);
-    sendUserContacts(currentUserKey);
-    sendStatusesToUser(currentUserKey);
+  socket.on('remove_contact', (targetUsername) => {
+    if (!socket.usernameKey) return;
+    const targetKey = (targetUsername || '').trim().toLowerCase();
+    db.prepare(`DELETE FROM contacts WHERE owner_username = ? AND contact_username = ?`)
+      .run(socket.usernameKey, targetKey);
+    sendContactsToUser(socket.usernameKey);
+    broadcastStatuses();
   });
 
   socket.on('save_push_subscription', (sub) => {
-    if (!currentUserKey || !sub || !sub.endpoint) return;
-    savePushSubStmt.run(sub.endpoint, currentUserKey, JSON.stringify(sub));
+    if (!socket.usernameKey || !sub || !sub.endpoint) return;
+    db.prepare(`INSERT OR REPLACE INTO push_subscriptions (username, endpoint, subscription_json) VALUES (?, ?, ?)`)
+      .run(socket.usernameKey, sub.endpoint, JSON.stringify(sub));
   });
 
   socket.on('publish_public_key', (publicKeyJwk) => {
-    if (!currentUserKey || !publicKeyJwk) return;
-    updatePublicKeyStmt.run(JSON.stringify(publicKeyJwk), currentUserKey);
-    notifyContactWatchers(currentUserKey);
+    if (!socket.usernameKey || !publicKeyJwk) return;
+    db.prepare(`UPDATE users SET public_key = ? WHERE username = ?`).run(JSON.stringify(publicKeyJwk), socket.usernameKey);
+    broadcastPresenceUpdate(socket.usernameKey);
   });
 
   socket.on('update_avatar', (avatarUrl) => {
-    if (!currentUserKey || !avatarUrl) return;
-    updateAvatarStmt.run(avatarUrl, currentUserKey);
-    notifyContactWatchers(currentUserKey);
+    if (!socket.usernameKey) return;
+    db.prepare(`UPDATE users SET avatar_url = ? WHERE username = ?`).run(avatarUrl, socket.usernameKey);
+    broadcastPresenceUpdate(socket.usernameKey);
   });
 
-  // Create Group
+  // ==========================================
+  // GROUP CREATION, MEMBER MANAGEMENT & DELETION
+  // ==========================================
   socket.on('create_group', ({ name, memberKeys }) => {
-    if (!currentUserKey || !name || !memberKeys || typeof memberKeys !== 'object') return;
-    const cleanGroupName = name.trim();
-    if (!cleanGroupName) return;
+    if (!socket.usernameKey || !name || !memberKeys) return;
+    const groupId = `grp_${Date.now()}`;
+    db.prepare(`INSERT INTO groups (id, name, created_by) VALUES (?, ?, ?)`).run(groupId, name.trim(), socket.usernameKey);
 
-    const groupId = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    createGroupStmt.run(groupId, cleanGroupName, currentUserKey, Date.now());
-
-    Object.entries(memberKeys).forEach(([memberKey, encryptedGroupKey]) => {
-      const cleanMember = memberKey.toLowerCase();
-      // Ensure group members are visible to each other
-      if (cleanMember !== currentUserKey) {
-        addContactStmt.run(cleanMember, currentUserKey, Date.now());
-        sendUserContacts(cleanMember);
-      }
-      addGroupMemberStmt.run(groupId, cleanMember, encryptedGroupKey, currentUserKey);
-      const sockets = onlineSockets.get(cleanMember);
-      if (sockets) {
-        sockets.forEach(sockId => {
-          const s = io.sockets.sockets.get(sockId);
-          if (s) s.join(`group_${groupId}`);
-        });
-      }
-      sendUserGroups(cleanMember);
-    });
-  });
-
-  // Update Group Members & Rotate Group AES Key (Admin Only)
-  socket.on('update_group_members', ({ groupId, memberKeys }) => {
-    if (!currentUserKey || !groupId || !memberKeys || typeof memberKeys !== 'object') return;
-    const grp = getGroupStmt.get(groupId);
-    if (!grp || grp.created_by !== currentUserKey) return;
-
-    const previousMembers = getGroupMembersStmt.all(groupId).map(m => m.username);
-    const nextMembers = Object.keys(memberKeys).map(m => m.toLowerCase());
-
-    clearGroupMembersStmt.run(groupId);
-    Object.entries(memberKeys).forEach(([memberKey, encryptedGroupKey]) => {
-      const cleanMember = memberKey.toLowerCase();
-      if (cleanMember !== currentUserKey) {
-        addContactStmt.run(cleanMember, currentUserKey, Date.now());
-        sendUserContacts(cleanMember);
-      }
-      addGroupMemberStmt.run(groupId, cleanMember, encryptedGroupKey, currentUserKey);
-      const sockets = onlineSockets.get(cleanMember);
-      if (sockets) {
-        sockets.forEach(sockId => {
-          const s = io.sockets.sockets.get(sockId);
-          if (s) s.join(`group_${groupId}`);
-        });
-      }
-      sendUserGroups(cleanMember);
-    });
-
-    previousMembers.forEach(oldMember => {
-      if (!nextMembers.includes(oldMember)) {
-        const sockets = onlineSockets.get(oldMember);
-        if (sockets) {
-          sockets.forEach(sockId => {
-            const s = io.sockets.sockets.get(sockId);
-            if (s) s.leave(`group_${groupId}`);
-          });
-        }
-        sendUserGroups(oldMember);
-      }
-    });
-  });
-
-  // Delete Entire Group (Creator/Admin Only)
-  socket.on('delete_group', (groupId) => {
-    if (!currentUserKey || !groupId) return;
-    const grp = getGroupStmt.get(groupId);
-    if (!grp || grp.created_by !== currentUserKey) return;
-
-    const members = getGroupMembersStmt.all(groupId).map(m => m.username);
-    const groupMsgs = getGroupHistoryStmt.all(groupId);
-    groupMsgs.forEach(m => deleteUploadedFile(m.media_url));
-
-    deleteGroupMessagesStmt.run(groupId);
-    clearPinStmt.run(`group:${groupId}`);
-    clearGroupMembersStmt.run(groupId);
-    deleteGroupStmt.run(groupId);
-
-    members.forEach(memberKey => {
-      const sockets = onlineSockets.get(memberKey);
-      if (sockets) {
-        sockets.forEach(sockId => {
-          const s = io.sockets.sockets.get(sockId);
-          if (s) s.leave(`group_${groupId}`);
-        });
-      }
-      sendUserGroups(memberKey);
-    });
-  });
-
-  // Leave Group (Any Member)
-  socket.on('leave_group', (groupId) => {
-    if (!currentUserKey || !groupId) return;
-    removeSingleGroupMemberStmt.run(groupId, currentUserKey);
-    const sockets = onlineSockets.get(currentUserKey);
-    if (sockets) {
-      sockets.forEach(sockId => {
-        const s = io.sockets.sockets.get(sockId);
-        if (s) s.leave(`group_${groupId}`);
-      });
+    const insertMember = db.prepare(`INSERT INTO group_members (group_id, username, encrypted_key, key_sender) VALUES (?, ?, ?, ?)`);
+    const allMembers = Object.keys(memberKeys);
+    for (const memberUsername of allMembers) {
+      insertMember.run(groupId, memberUsername, memberKeys[memberUsername], socket.usernameKey);
     }
-    sendUserGroups(currentUserKey);
+
+    allMembers.forEach(m => sendGroupsToUser(m));
+  });
+
+  socket.on('update_group_members', ({ groupId, memberKeys }) => {
+    if (!socket.usernameKey || !groupId || !memberKeys) return;
+    const grp = db.prepare(`SELECT created_by FROM groups WHERE id = ?`).get(groupId);
+    if (!grp || grp.created_by !== socket.usernameKey) return;
+
+    const oldMembers = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(groupId).map(r => r.username);
+    const newMembers = Object.keys(memberKeys);
+
+    db.prepare(`DELETE FROM group_members WHERE group_id = ?`).run(groupId);
+    const insertMember = db.prepare(`INSERT INTO group_members (group_id, username, encrypted_key, key_sender) VALUES (?, ?, ?, ?)`);
+    for (const memberUsername of newMembers) {
+      insertMember.run(groupId, memberUsername, memberKeys[memberUsername], socket.usernameKey);
+    }
+
+    const notifySet = new Set([...oldMembers, ...newMembers]);
+    notifySet.forEach(u => sendGroupsToUser(u));
+  });
+
+  socket.on('leave_group', (groupId) => {
+    if (!socket.usernameKey || !groupId) return;
+    db.prepare(`DELETE FROM group_members WHERE group_id = ? AND username = ?`).run(groupId, socket.usernameKey);
+    const remaining = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(groupId).map(r => r.username);
+
+    if (remaining.length === 0) {
+      const mediaRows = db.prepare(`SELECT media_url FROM messages WHERE chat_key = ?`).all(`group:${groupId}`);
+      mediaRows.forEach(r => deleteLocalFile(r.media_url));
+      db.prepare(`DELETE FROM messages WHERE chat_key = ?`).run(`group:${groupId}`);
+      db.prepare(`DELETE FROM pinned_messages WHERE chat_key = ?`).run(`group:${groupId}`);
+      db.prepare(`DELETE FROM groups WHERE id = ?`).run(groupId);
+    } else {
+      remaining.forEach(u => sendGroupsToUser(u));
+    }
+    sendGroupsToUser(socket.usernameKey);
+  });
+
+  socket.on('delete_group', (groupId) => {
+    if (!socket.usernameKey || !groupId) return;
+    const grp = db.prepare(`SELECT created_by FROM groups WHERE id = ?`).get(groupId);
+    if (!grp || grp.created_by !== socket.usernameKey) return;
+
+    const members = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(groupId).map(r => r.username);
+    const mediaRows = db.prepare(`SELECT media_url FROM messages WHERE chat_key = ?`).all(`group:${groupId}`);
+    mediaRows.forEach(r => deleteLocalFile(r.media_url));
+
+    db.prepare(`DELETE FROM messages WHERE chat_key = ?`).run(`group:${groupId}`);
+    db.prepare(`DELETE FROM pinned_messages WHERE chat_key = ?`).run(`group:${groupId}`);
+    db.prepare(`DELETE FROM group_members WHERE group_id = ?`).run(groupId);
+    db.prepare(`DELETE FROM groups WHERE id = ?`).run(groupId);
+
+    members.forEach(u => sendGroupsToUser(u));
   });
 
   socket.on('load_history', ({ chatType, targetId }) => {
-    if (!currentUserKey || !targetId) return;
-    const cleanTarget = targetId.toLowerCase();
+    if (!socket.usernameKey) return;
+    const chatKey = chatType === 'group' ? `group:${targetId}` : getDmChatKey(socket.usernameKey, targetId.toLowerCase());
+    const now = Date.now();
 
-    if (chatType === 'group') {
-      const isMember = getGroupMembersStmt.all(targetId).some(m => m.username === currentUserKey);
-      if (!isMember) return;
-      socket.join(`group_${targetId}`);
-      const rows = getGroupHistoryStmt.all(targetId)
-        .filter(r => !JSON.parse(r.deleted_for || '[]').includes(currentUserKey));
-      const pinKey = `group:${targetId}`;
-      const pinned = getPinStmt.get(pinKey) || null;
-      socket.emit('chat_history', { chatKey: pinKey, messages: rows.map(formatDbRow), pinned });
-    } else {
-      const changes = markDmReadStmt.run(cleanTarget, currentUserKey).changes;
-      if (changes > 0) emitToUser(cleanTarget, 'conversation_read_ack', { by: currentUserKey });
+    const rows = db.prepare(`SELECT * FROM messages WHERE chat_key = ? ORDER BY created_at ASC`).all(chatKey);
+    const visible = rows.filter(r => {
+      if (r.expires_at && r.expires_at <= now) return false;
+      const hidden = JSON.parse(r.hidden_for_json || '[]');
+      return !hidden.includes(socket.usernameKey);
+    }).map(formatMessageRow);
 
-      const rows = getDmHistoryStmt.all(currentUserKey, cleanTarget, cleanTarget, currentUserKey)
-        .filter(r => !JSON.parse(r.deleted_for || '[]').includes(currentUserKey));
-      const pairKey = `dm:${[currentUserKey, cleanTarget].sort().join('_')}`;
-      const pinned = getPinStmt.get(pairKey) || null;
-      socket.emit('chat_history', { chatKey: `dm:${cleanTarget}`, messages: rows.map(formatDbRow), pinned });
+    if (chatType === 'dm') {
+      const senderKey = targetId.toLowerCase();
+      const updated = db.prepare(`
+        UPDATE messages SET read_flag = 1
+        WHERE chat_key = ? AND sender = ? AND recipient = ? AND read_flag = 0
+      `).run(chatKey, senderKey, socket.usernameKey);
+
+      if (updated.changes > 0) {
+        const senderSocket = onlineSockets.get(senderKey);
+        if (senderSocket) io.to(senderSocket).emit('conversation_read_ack', { by: socket.usernameKey });
+      }
     }
+
+    const pinRow = db.prepare(`SELECT * FROM pinned_messages WHERE chat_key = ?`).get(chatKey);
+    socket.emit('chat_history', {
+      chatKey: `${chatType}:${targetId}`,
+      messages: visible,
+      pinned: pinRow || null
+    });
   });
 
   socket.on('send_message', ({ chatType, to, ciphertext, mediaUrl, mediaType, mediaIv, viewOnce, ttlSeconds, id }) => {
-    if (!currentUserKey || !to) return;
-    const type = chatType === 'group' ? 'group' : 'dm';
-    const recipientId = type === 'group' ? to : to.toLowerCase();
-    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const createdAt = Date.now();
-    const expiresAt = ttlSeconds && Number(ttlSeconds) > 0 ? createdAt + Number(ttlSeconds) * 1000 : null;
-    const isViewOnce = viewOnce && mediaUrl ? 1 : 0;
+    if (!socket.usernameKey || (!ciphertext && !mediaUrl)) return;
 
-    insertMsgStmt.run(
-      id, type, currentUserKey, currentDisplayName, recipientId,
-      ciphertext || '', mediaUrl || null, mediaType || null, mediaIv || null,
-      isViewOnce, expiresAt, timestamp, createdAt
+    const msgId = id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const now = Date.now();
+    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const ttl = Number(ttlSeconds) || 0;
+    const expiresAt = ttl > 0 ? now + ttl * 1000 : null;
+    const recipientKey = chatType === 'group' ? to : to.toLowerCase();
+    const chatKey = chatType === 'group' ? `group:${recipientKey}` : getDmChatKey(socket.usernameKey, recipientKey);
+
+    if (chatType === 'dm') {
+      db.prepare(`INSERT OR IGNORE INTO contacts (owner_username, contact_username, added_at) VALUES (?, ?, ?)`)
+        .run(recipientKey, socket.usernameKey, new Date().toISOString());
+      sendContactsToUser(recipientKey);
+    }
+
+    db.prepare(`
+      INSERT INTO messages (
+        id, chat_key, chat_type, sender, sender_name, recipient,
+        ciphertext, media_url, media_type, media_iv, view_once,
+        expires_at, timestamp, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      msgId, chatKey, chatType, socket.usernameKey, socket.displayName, recipientKey,
+      ciphertext || '', mediaUrl || null, mediaType || null, mediaIv || null, viewOnce ? 1 : 0,
+      expiresAt, timestamp, now
     );
 
-    const payload = {
-      id, chatType: type, from: currentUserKey, fromName: currentDisplayName, to: recipientId,
-      ciphertext: ciphertext || '', mediaUrl: mediaUrl || null, mediaType: mediaType || null,
-      mediaIv: mediaIv || null, viewOnce: Boolean(isViewOnce), viewOnceOpened: false,
-      reactions: {}, read: false, edited: false, deleted: false, expiresAt, timestamp
-    };
+    const row = db.prepare(`SELECT * FROM messages WHERE id = ?`).get(msgId);
+    const payload = formatMessageRow(row);
 
-    if (type === 'group') {
-      io.to(`group_${recipientId}`).emit('receive_message', payload);
-      const grp = getGroupStmt.get(recipientId);
-      const members = getGroupMembersStmt.all(recipientId).map(m => m.username);
-      members.forEach(m => {
-        if (m !== currentUserKey) {
-          sendWebPushToUser(m, grp ? grp.name : 'Group Chat', `🔐 ${currentDisplayName} sent an encrypted message`, `grp-${recipientId}`);
+    if (chatType === 'group') {
+      const members = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(recipientKey);
+      const grp = db.prepare(`SELECT name FROM groups WHERE id = ?`).get(recipientKey);
+      members.forEach(({ username }) => {
+        const sid = onlineSockets.get(username);
+        if (sid) io.to(sid).emit('receive_message', payload);
+        if (username !== socket.usernameKey && !isUserOnline(username)) {
+          sendPushToUser(username, {
+            title: `${grp ? grp.name : 'Group'} (${socket.displayName})`,
+            body: '🔐 New encrypted group message'
+          });
         }
       });
     } else {
-      // Auto-add sender to recipient's contacts so incoming DMs are always decryptable & visible
-      addContactStmt.run(recipientId, currentUserKey, createdAt);
-      sendUserContacts(recipientId);
+      const targetSocket = onlineSockets.get(recipientKey);
+      if (targetSocket) io.to(targetSocket).emit('receive_message', payload);
+      socket.emit('receive_message', payload);
 
-      emitToUser(recipientId, 'receive_message', payload);
-      emitToUser(currentUserKey, 'receive_message', payload);
-      sendWebPushToUser(recipientId, currentDisplayName, '🔐 New encrypted message', `dm-${currentUserKey}`);
+      if (!isUserOnline(recipientKey)) {
+        sendPushToUser(recipientKey, {
+          title: socket.displayName,
+          body: '🔐 New encrypted message'
+        });
+      }
     }
   });
 
   socket.on('open_view_once', ({ chatType, to, messageId }) => {
-    if (!currentUserKey || !messageId) return;
-    const row = getMsgByIdStmt.get(messageId);
-    if (!row || !row.view_once || row.view_once_opened || row.sender === currentUserKey) return;
+    if (!socket.usernameKey) return;
+    const row = db.prepare(`SELECT * FROM messages WHERE id = ?`).get(messageId);
+    if (!row || !row.view_once || row.view_once_opened) return;
+    if (row.sender === socket.usernameKey) return;
 
-    deleteUploadedFile(row.media_url);
-    markViewOnceOpenedStmt.run(messageId);
+    deleteLocalFile(row.media_url);
+    db.prepare(`UPDATE messages SET view_once_opened = 1, media_url = NULL WHERE id = ?`).run(messageId);
 
     const payload = { chatType, from: row.sender, to: row.recipient, messageId };
-    if (chatType === 'group') io.to(`group_${row.recipient}`).emit('view_once_burned', payload);
-    else {
-      emitToUser(row.sender, 'view_once_burned', payload);
-      emitToUser(row.recipient, 'view_once_burned', payload);
+    if (chatType === 'group') {
+      const members = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(to);
+      members.forEach(({ username }) => {
+        const sid = onlineSockets.get(username);
+        if (sid) io.to(sid).emit('view_once_burned', payload);
+      });
+    } else {
+      const senderSid = onlineSockets.get(row.sender);
+      if (senderSid) io.to(senderSid).emit('view_once_burned', payload);
+      socket.emit('view_once_burned', payload);
     }
   });
 
   socket.on('edit_message', ({ chatType, to, messageId, newCiphertext }) => {
-    if (!currentUserKey || !messageId || !newCiphertext) return;
-    const changes = editMsgStmt.run(newCiphertext, Date.now(), messageId, currentUserKey).changes;
-    if (changes === 0) return;
+    if (!socket.usernameKey || !newCiphertext) return;
+    const row = db.prepare(`SELECT * FROM messages WHERE id = ?`).get(messageId);
+    if (!row || row.sender !== socket.usernameKey || row.deleted) return;
 
-    const payload = { chatType, from: currentUserKey, to, messageId, newCiphertext };
-    if (chatType === 'group') io.to(`group_${to}`).emit('message_edited', payload);
-    else {
-      emitToUser(to.toLowerCase(), 'message_edited', payload);
-      emitToUser(currentUserKey, 'message_edited', payload);
+    db.prepare(`UPDATE messages SET ciphertext = ?, edited = 1 WHERE id = ?`).run(newCiphertext, messageId);
+    const payload = { chatType, from: row.sender, to: row.recipient, messageId, newCiphertext };
+
+    if (chatType === 'group') {
+      const members = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(to);
+      members.forEach(({ username }) => {
+        const sid = onlineSockets.get(username);
+        if (sid) io.to(sid).emit('message_edited', payload);
+      });
+    } else {
+      const targetSid = onlineSockets.get(to.toLowerCase());
+      if (targetSid) io.to(targetSid).emit('message_edited', payload);
+      socket.emit('message_edited', payload);
     }
   });
 
   socket.on('delete_message', ({ chatType, to, messageId, scope }) => {
-    if (!currentUserKey || !messageId) return;
-    const row = getMsgByIdStmt.get(messageId);
+    if (!socket.usernameKey) return;
+    const row = db.prepare(`SELECT * FROM messages WHERE id = ?`).get(messageId);
     if (!row) return;
 
-    if (scope === 'everyone' && row.sender === currentUserKey) {
-      deleteUploadedFile(row.media_url);
-      deleteForEveryoneStmt.run(Date.now(), messageId, currentUserKey);
+    if (scope === 'everyone' && row.sender === socket.usernameKey) {
+      deleteLocalFile(row.media_url);
+      db.prepare(`UPDATE messages SET deleted = 1, ciphertext = '', media_url = NULL WHERE id = ?`).run(messageId);
+      const payload = { chatType, from: row.sender, to: row.recipient, messageId };
 
-      const payload = { chatType, from: currentUserKey, to, messageId };
-      if (chatType === 'group') io.to(`group_${to}`).emit('message_deleted_everyone', payload);
-      else {
-        emitToUser(to.toLowerCase(), 'message_deleted_everyone', payload);
-        emitToUser(currentUserKey, 'message_deleted_everyone', payload);
+      if (chatType === 'group') {
+        const members = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(to);
+        members.forEach(({ username }) => {
+          const sid = onlineSockets.get(username);
+          if (sid) io.to(sid).emit('message_deleted_everyone', payload);
+        });
+      } else {
+        const targetSid = onlineSockets.get(to.toLowerCase());
+        if (targetSid) io.to(targetSid).emit('message_deleted_everyone', payload);
+        socket.emit('message_deleted_everyone', payload);
       }
-    } else {
-      const deletedFor = JSON.parse(row.deleted_for || '[]');
-      if (!deletedFor.includes(currentUserKey)) {
-        deletedFor.push(currentUserKey);
-        updateDeletedForStmt.run(JSON.stringify(deletedFor), messageId);
+    } else if (scope === 'me') {
+      const hidden = JSON.parse(row.hidden_for_json || '[]');
+      if (!hidden.includes(socket.usernameKey)) {
+        hidden.push(socket.usernameKey);
+        db.prepare(`UPDATE messages SET hidden_for_json = ? WHERE id = ?`).run(JSON.stringify(hidden), messageId);
       }
-      emitToUser(currentUserKey, 'message_deleted_me', { chatType, to, messageId });
+      socket.emit('message_deleted_me', { chatType, to, messageId });
     }
   });
 
   socket.on('pin_message', ({ chatType, to, messageId }) => {
-    if (!currentUserKey || !to) return;
-    const pairKey = chatType === 'group' ? `group:${to}` : `dm:${[currentUserKey, to.toLowerCase()].sort().join('_')}`;
+    if (!socket.usernameKey) return;
+    const chatKey = chatType === 'group' ? `group:${to}` : getDmChatKey(socket.usernameKey, to.toLowerCase());
 
     if (!messageId) {
-      clearPinStmt.run(pairKey);
-      const payload = { chatType, from: currentUserKey, to, pinned: null };
-      if (chatType === 'group') io.to(`group_${to}`).emit('pin_updated', payload);
-      else {
-        emitToUser(to.toLowerCase(), 'pin_updated', payload);
-        emitToUser(currentUserKey, 'pin_updated', payload);
-      }
-      return;
+      db.prepare(`DELETE FROM pinned_messages WHERE chat_key = ?`).run(chatKey);
+    } else {
+      db.prepare(`INSERT OR REPLACE INTO pinned_messages (chat_key, message_id, pinned_by) VALUES (?, ?, ?)`)
+        .run(chatKey, messageId, socket.displayName);
     }
 
-    setPinStmt.run(pairKey, messageId, currentDisplayName);
-    const pinned = getPinStmt.get(pairKey);
-    const payload = { chatType, from: currentUserKey, to, pinned };
+    const pinRow = db.prepare(`SELECT * FROM pinned_messages WHERE chat_key = ?`).get(chatKey) || null;
+    const payload = { chatType, from: socket.usernameKey, to, pinned: pinRow };
 
-    if (chatType === 'group') io.to(`group_${to}`).emit('pin_updated', payload);
-    else {
-      emitToUser(to.toLowerCase(), 'pin_updated', payload);
-      emitToUser(currentUserKey, 'pin_updated', payload);
+    if (chatType === 'group') {
+      const members = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(to);
+      members.forEach(({ username }) => {
+        const sid = onlineSockets.get(username);
+        if (sid) io.to(sid).emit('pin_updated', payload);
+      });
+    } else {
+      const targetSid = onlineSockets.get(to.toLowerCase());
+      if (targetSid) io.to(targetSid).emit('pin_updated', payload);
+      socket.emit('pin_updated', payload);
     }
   });
 
   socket.on('toggle_reaction', ({ chatType, to, messageId, emoji }) => {
-    if (!currentUserKey || !messageId) return;
-    const row = getMsgByIdStmt.get(messageId);
-    if (!row || row.deleted_at) return;
+    if (!socket.usernameKey) return;
+    const row = db.prepare(`SELECT * FROM messages WHERE id = ?`).get(messageId);
+    if (!row || row.deleted) return;
 
-    const reactions = row.reactions ? JSON.parse(row.reactions) : {};
-    if (reactions[currentUserKey] === emoji) delete reactions[currentUserKey];
-    else reactions[currentUserKey] = emoji;
-    updateReactionStmt.run(JSON.stringify(reactions), messageId);
+    const reactions = JSON.parse(row.reactions_json || '{}');
+    if (reactions[socket.usernameKey] === emoji) delete reactions[socket.usernameKey];
+    else reactions[socket.usernameKey] = emoji;
 
-    const payload = { chatType, from: currentUserKey, to, messageId, reactions };
-    if (chatType === 'group') io.to(`group_${to}`).emit('reaction_updated', payload);
-    else {
-      emitToUser(to.toLowerCase(), 'reaction_updated', payload);
-      emitToUser(currentUserKey, 'reaction_updated', payload);
+    db.prepare(`UPDATE messages SET reactions_json = ? WHERE id = ?`).run(JSON.stringify(reactions), messageId);
+    const payload = { chatType, from: row.sender, to: row.recipient, messageId, reactions };
+
+    if (chatType === 'group') {
+      const members = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(to);
+      members.forEach(({ username }) => {
+        const sid = onlineSockets.get(username);
+        if (sid) io.to(sid).emit('reaction_updated', payload);
+      });
+    } else {
+      const targetSid = onlineSockets.get(to.toLowerCase());
+      if (targetSid) io.to(targetSid).emit('reaction_updated', payload);
+      socket.emit('reaction_updated', payload);
     }
-  });
-
-  socket.on('post_status', ({ text, mediaUrl, bgColor }) => {
-    if (!currentUserKey || (!text && !mediaUrl)) return;
-    const now = Date.now();
-    const id = `st_${now}_${Math.random().toString(36).slice(2, 6)}`;
-    insertStatusStmt.run(id, currentUserKey, currentDisplayName, (text || '').trim(), mediaUrl || null, bgColor || '#005c4b', now, now + 86400000);
-    broadcastStatusesScoped();
-  });
-
-  socket.on('view_status', (statusId) => {
-    if (!currentUserKey || !statusId) return;
-    const st = getStatusByIdStmt.get(statusId);
-    if (!st || st.username === currentUserKey) return;
-    const viewers = JSON.parse(st.viewers || '[]');
-    if (!viewers.includes(currentDisplayName)) {
-      viewers.push(currentDisplayName);
-      updateStatusViewersStmt.run(JSON.stringify(viewers), statusId);
-      broadcastStatusesScoped();
-    }
-  });
-
-  socket.on('call_offer', ({ to, offer, callType }) => {
-    if (!currentUserKey || !to) return;
-    const target = to.toLowerCase();
-    addContactStmt.run(target, currentUserKey, Date.now());
-    sendUserContacts(target);
-    emitToUser(target, 'incoming_call', { from: currentUserKey, fromName: currentDisplayName, offer, callType });
-    sendWebPushToUser(target, `Incoming ${callType} call`, `${currentDisplayName} is calling you`, `call-${currentUserKey}`);
-  });
-
-  socket.on('call_answer', ({ to, answer }) => {
-    if (!currentUserKey || !to) return;
-    emitToUser(to.toLowerCase(), 'call_answered', { from: currentUserKey, answer });
-  });
-
-  socket.on('call_ice_candidate', ({ to, candidate }) => {
-    if (!currentUserKey || !to) return;
-    emitToUser(to.toLowerCase(), 'call_ice_candidate', { from: currentUserKey, candidate });
-  });
-
-  socket.on('call_end', ({ to, reason }) => {
-    if (!currentUserKey || !to) return;
-    emitToUser(to.toLowerCase(), 'call_ended', { from: currentUserKey, reason: reason || 'Call ended' });
-  });
-
-  socket.on('typing', ({ chatType, to, isTyping }) => {
-    if (!currentUserKey || !to) return;
-    if (chatType === 'group') socket.to(`group_${to}`).emit('user_typing', { chatKey: `group:${to}`, fromName: currentDisplayName, isTyping });
-    else emitToUser(to.toLowerCase(), 'user_typing', { chatKey: `dm:${currentUserKey}`, fromName: currentDisplayName, isTyping });
   });
 
   socket.on('mark_read', ({ to, messageId }) => {
-    if (!currentUserKey || !to || !messageId) return;
-    markReadStmt.run(messageId);
-    emitToUser(to.toLowerCase(), 'message_read_ack', { from: currentUserKey, messageId });
+    if (!socket.usernameKey) return;
+    db.prepare(`UPDATE messages SET read_flag = 1 WHERE id = ?`).run(messageId);
+    const senderSid = onlineSockets.get(to.toLowerCase());
+    if (senderSid) io.to(senderSid).emit('message_read_ack', { from: socket.usernameKey, messageId });
+  });
+
+  socket.on('typing', ({ chatType, to, isTyping }) => {
+    if (!socket.usernameKey) return;
+    if (chatType === 'group') {
+      const members = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(to);
+      members.forEach(({ username }) => {
+        if (username !== socket.usernameKey) {
+          const sid = onlineSockets.get(username);
+          if (sid) io.to(sid).emit('user_typing', { chatKey: `group:${to}`, fromName: socket.displayName, isTyping });
+        }
+      });
+    } else {
+      const targetSid = onlineSockets.get(to.toLowerCase());
+      if (targetSid) io.to(targetSid).emit('user_typing', { chatKey: `dm:${socket.usernameKey}`, fromName: socket.displayName, isTyping });
+    }
+  });
+
+  // ==========================================
+  // 24H -> 12H STATUS UPDATES
+  // ==========================================
+  socket.on('post_status', ({ text, mediaUrl, bgColor }) => {
+    if (!socket.usernameKey || (!text && !mediaUrl)) return;
+    const id = `st_${Date.now()}`;
+    db.prepare(`INSERT INTO statuses (id, username, display_name, text, media_url, bg_color, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, socket.usernameKey, socket.displayName, text || '', mediaUrl || null, bgColor || '#008069', new Date().toISOString());
+    broadcastStatuses();
+  });
+
+  socket.on('view_status', (statusId) => {
+    if (!socket.usernameKey) return;
+    const row = db.prepare(`SELECT * FROM statuses WHERE id = ?`).get(statusId);
+    if (!row || row.username === socket.usernameKey) return;
+    const viewers = JSON.parse(row.viewers_json || '[]');
+    if (!viewers.includes(socket.displayName)) {
+      viewers.push(socket.displayName);
+      db.prepare(`UPDATE statuses SET viewers_json = ? WHERE id = ?`).run(JSON.stringify(viewers), statusId);
+      broadcastStatuses();
+    }
+  });
+
+  // ==========================================
+  // WEBRTC CALLING SIGNALING + PUSH WAKEUP
+  // ==========================================
+  socket.on('call_offer', ({ to, offer, callType }) => {
+    if (!socket.usernameKey) return;
+    const recipientKey = to.toLowerCase();
+    const targetSid = onlineSockets.get(recipientKey);
+
+    if (targetSid) {
+      io.to(targetSid).emit('incoming_call', { from: socket.usernameKey, fromName: socket.displayName, offer, callType });
+    } else {
+      sendPushToUser(recipientKey, {
+        title: `📞 Incoming ${callType} call`,
+        body: `${socket.displayName} is calling you! Open app to answer.`
+      });
+      socket.emit('call_ended', { reason: 'User is offline (sent wake-up alert)' });
+    }
+  });
+
+  socket.on('call_answer', ({ to, answer }) => {
+    if (!socket.usernameKey) return;
+    const targetSid = onlineSockets.get(to.toLowerCase());
+    if (targetSid) io.to(targetSid).emit('call_answered', { answer });
+  });
+
+  socket.on('call_ice_candidate', ({ to, candidate }) => {
+    if (!socket.usernameKey) return;
+    const targetSid = onlineSockets.get(to.toLowerCase());
+    if (targetSid) io.to(targetSid).emit('call_ice_candidate', { candidate });
+  });
+
+  socket.on('call_end', ({ to, reason }) => {
+    if (!socket.usernameKey) return;
+    const targetSid = onlineSockets.get(to.toLowerCase());
+    if (targetSid) io.to(targetSid).emit('call_ended', { reason: reason || 'Call ended' });
   });
 
   socket.on('disconnect', () => {
-    if (currentUserKey && onlineSockets.has(currentUserKey)) {
-      onlineSockets.get(currentUserKey).delete(socket.id);
-      if (onlineSockets.get(currentUserKey).size === 0) {
-        onlineSockets.delete(currentUserKey);
-        updateLastSeenStmt.run(new Date().toISOString(), currentUserKey);
-      }
-      notifyContactWatchers(currentUserKey);
+    if (socket.usernameKey && onlineSockets.get(socket.usernameKey) === socket.id) {
+      onlineSockets.delete(socket.usernameKey);
+      db.prepare(`UPDATE users SET last_seen = ? WHERE username = ?`).run(new Date().toISOString(), socket.usernameKey);
+      broadcastPresenceUpdate(socket.usernameKey);
     }
   });
 });
 
+// ==========================================
+// 6. BACKGROUND CLEANUP (TTL & 12H STATUSES)
+// ==========================================
+setInterval(() => {
+  const now = Date.now();
+  const expired = db.prepare(`SELECT * FROM messages WHERE expires_at IS NOT NULL AND expires_at <= ?`).all(now);
+
+  for (const row of expired) {
+    deleteLocalFile(row.media_url);
+    db.prepare(`DELETE FROM messages WHERE id = ?`).run(row.id);
+
+    if (row.chat_type === 'group') {
+      const members = db.prepare(`SELECT username FROM group_members WHERE group_id = ?`).all(row.recipient);
+      members.forEach(({ username }) => {
+        const sid = onlineSockets.get(username);
+        if (sid) io.to(sid).emit('message_expired', { chatId: row.recipient, messageId: row.id });
+      });
+    } else {
+      const sSid = onlineSockets.get(row.sender);
+      const rSid = onlineSockets.get(row.recipient);
+      if (sSid) io.to(sSid).emit('message_expired', { chatId: row.recipient, messageId: row.id });
+      if (rSid) io.to(rSid).emit('message_expired', { chatId: row.sender, messageId: row.id });
+    }
+  }
+
+  const statusCutoff = new Date(Date.now() - 12 * 3600 * 1000).toISOString();
+  const oldStatuses = db.prepare(`SELECT id FROM statuses WHERE created_at <= ?`).all(statusCutoff);
+  if (oldStatuses.length > 0) {
+    db.prepare(`DELETE FROM statuses WHERE created_at <= ?`).run(statusCutoff);
+    broadcastStatuses();
+  }
+}, 5000);
+
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
-  console.log(`Private-Contact E2EE Messenger running on port ${PORT}`);
+  console.log(`E2EE Private Messenger running on http://localhost:${PORT}`);
 });
