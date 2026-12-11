@@ -12,7 +12,7 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-// Supports persistent disk mount in production (e.g. DATA_DIR=/var/data)
+// Supports persistent disk mount in production (e.g. DATA_DIR=/var/data or /tmp/messenger-data)
 const DATA_DIR = process.env.DATA_DIR || __dirname;
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -170,7 +170,7 @@ const getExpiredMsgsStmt = db.prepare(`SELECT id, chat_type, sender, recipient, 
 const purgeExpiredMsgsStmt = db.prepare(`DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= ?`);
 
 // ==========================================
-// 2. ENCRYPTED UPLOADS, PUSH SW & PWA
+// 2. ENCRYPTED UPLOADS, HEALTH CHECK, PUSH SW & PWA
 // ==========================================
 const uploadDir = path.join(DATA_DIR, 'uploads');
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
@@ -190,6 +190,11 @@ const upload = multer({ storage, limits: { fileSize: 55 * 1024 * 1024 } });
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', express.static(uploadDir));
+
+// Lightweight health check endpoint for 24/7 cron keep-alive pings
+app.get('/health', (req, res) => {
+  res.status(200).json({ status: 'ok', uptime: Math.floor(process.uptime()) });
+});
 
 app.get('/manifest.json', (req, res) => {
   res.json({
