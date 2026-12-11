@@ -35,8 +35,15 @@
     .sidebar-actions { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
     .icon-pill-btn { background: #2a3942; border: none; color: #aebac1; font-size: 12px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
     .icon-pill-btn:hover { background: #374852; color: #fff; }
+    .icon-pill-btn.danger:hover { background: #f15c6d; color: #fff; }
 
     #offline-banner { display: none; background: #f15c6d; color: #fff; font-size: 12px; text-align: center; padding: 5px; font-weight: bold; }
+
+    /* Add Contact Bar */
+    .add-contact-bar { display: flex; gap: 6px; padding: 8px 10px; background: #182229; border-bottom: 1px solid #222d34; }
+    .add-contact-bar input { flex: 1; padding: 7px 10px; border-radius: 8px; border: 1px solid #2a3942; background: #202c33; color: white; font-size: 13px; outline: none; }
+    .add-contact-bar input:focus { border-color: #00a884; }
+    .add-contact-bar button { padding: 7px 11px; border-radius: 8px; border: none; background: #00a884; color: #111b21; font-weight: bold; font-size: 12px; cursor: pointer; }
 
     .sidebar-tabs { display: flex; background: #202c33; border-bottom: 1px solid #222d34; }
     .tab-btn { flex: 1; padding: 10px; background: none; border: none; color: #8696a0; font-weight: bold; font-size: 13px; cursor: pointer; border-bottom: 2px solid transparent; }
@@ -250,6 +257,12 @@
         </div>
       </div>
 
+      <!-- Private Contact Search/Add Bar -->
+      <div class="add-contact-bar">
+        <input id="add-contact-input" type="text" placeholder="Add friend by exact username..." autocomplete="off" />
+        <button onclick="addFriendContact()">+ Add</button>
+      </div>
+
       <div class="sidebar-tabs">
         <button class="tab-btn active" id="tab-chats" onclick="switchSidebarTab('chats')">💬 Chats</button>
         <button class="tab-btn" id="tab-status" onclick="switchSidebarTab('status')">⭕ Status</button>
@@ -271,6 +284,7 @@
         </div>
         <div class="header-controls" id="header-controls" style="display:none;">
           <button class="icon-pill-btn" id="group-manage-btn" style="display:none;" onclick="openGroupManageModal()" title="Manage Group & Rotate Key">👥⚙️</button>
+          <button class="icon-pill-btn danger" id="group-leave-btn" style="display:none;" onclick="leaveCurrentGroup()" title="Leave Group">🚪 Leave</button>
           <button class="icon-pill-btn" id="audio-call-btn" onclick="startCall('audio')" title="Voice Call">📞</button>
           <button class="icon-pill-btn" id="video-call-btn" onclick="startCall('video')" title="Video Call">📹</button>
           <button class="icon-pill-btn" onclick="toggleSearch()" title="Search">🔍</button>
@@ -296,7 +310,7 @@
         <button class="icon-pill-btn" onclick="toggleSearch()">✕</button>
       </div>
 
-      <div id="empty-state">Select a friend or group to start an end-to-end encrypted chat.</div>
+      <div id="empty-state">Add a friend by their exact username on the left to start an end-to-end encrypted chat.</div>
       <div id="messages"></div>
 
       <div id="context-banner">
@@ -375,7 +389,7 @@
     <div class="modal-card">
       <h3>Create Encrypted Group</h3>
       <input type="text" id="new-group-name" placeholder="Group name (e.g., Weekend Squad)" />
-      <div style="font-size:12px; color:#8696a0;">Select friends to share group key with:</div>
+      <div style="font-size:12px; color:#8696a0;">Select friends from your contact list:</div>
       <div id="group-members-checklist" style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;"></div>
       <div class="modal-btns">
         <button style="background:#374852; color:#fff;" onclick="closeGroupModal()">Cancel</button>
@@ -384,15 +398,18 @@
     </div>
   </div>
 
-  <!-- Manage Group & Rotate Key Modal -->
+  <!-- Manage Group & Delete Group Modal (Creator/Admin) -->
   <div id="group-manage-modal" class="overlay-modal">
     <div class="modal-card">
-      <h3>👥 Group Members & Key Rotation</h3>
+      <h3>👥 Group Settings & Key Rotation</h3>
       <p style="font-size:12px; color:#8696a0;">Adding or removing members automatically rotates the group AES key for forward secrecy.</p>
-      <div id="manage-members-checklist" style="max-height:200px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;"></div>
-      <div class="modal-btns">
-        <button style="background:#374852; color:#fff;" onclick="document.getElementById('group-manage-modal').style.display='none'">Cancel</button>
-        <button style="background:#00a884; color:#111b21;" onclick="submitUpdateGroupMembers()">Save & Rotate Key</button>
+      <div id="manage-members-checklist" style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;"></div>
+      <div class="modal-btns" style="justify-content:space-between; align-items:center;">
+        <button style="background:#f15c6d; color:#fff;" onclick="deleteCurrentGroup()">🗑️ Delete Group</button>
+        <div style="display:flex; gap:8px;">
+          <button style="background:#374852; color:#fff;" onclick="document.getElementById('group-manage-modal').style.display='none'">Cancel</button>
+          <button style="background:#00a884; color:#111b21;" onclick="submitUpdateGroupMembers()">Save & Rotate</button>
+        </div>
       </div>
     </div>
   </div>
@@ -428,7 +445,7 @@
     </div>
   </div>
 
-  <!-- WebRTC Call Overlay (with Camera Flip & Screen Share) -->
+  <!-- WebRTC Call Overlay -->
   <div id="call-overlay">
     <div style="text-align:center;">
       <h2 id="call-partner-name">Calling...</h2>
@@ -696,7 +713,7 @@
     };
 
     // ==========================================
-    // 1. APP STATE, AUTH & BACKGROUND PUSH
+    // 1. APP STATE, AUTH & PRIVATE CONTACTS
     // ==========================================
     const socket = io();
     let myDisplayName = '';
@@ -724,6 +741,36 @@
     const recTimer = document.getElementById('rec-timer');
 
     let mediaRecorder = null, audioChunks = [], recInterval = null, recSeconds = 0, shouldSendRecording = false;
+
+    function addFriendContact() {
+      const input = document.getElementById('add-contact-input');
+      const target = input.value.trim();
+      if (!target) return;
+      socket.emit('add_contact', target);
+    }
+
+    document.getElementById('add-contact-input').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') addFriendContact();
+    });
+
+    socket.on('contact_error', (msg) => alert(msg));
+    socket.on('contact_added', ({ username, displayName }) => {
+      document.getElementById('add-contact-input').value = '';
+      selectChat('dm', username, displayName);
+    });
+
+    function removeFriendContact(e, username, displayName) {
+      e.stopPropagation();
+      if (!confirm(`Remove ${displayName} from your contact list?`)) return;
+      socket.emit('remove_contact', username);
+      if (activeChat && activeChat.type === 'dm' && activeChat.id === username) {
+        closeMobileChat();
+        document.getElementById('messages').style.display = 'none';
+        document.getElementById('chat-form').style.display = 'none';
+        document.getElementById('header-controls').style.display = 'none';
+        document.getElementById('empty-state').style.display = 'flex';
+      }
+    }
 
     function urlBase64ToUint8Array(base64String) {
       const padding = '='.repeat((4 - base64String.length % 4) % 4);
@@ -912,7 +959,7 @@
     }
 
     // ==========================================
-    // 2. SIDEBAR, TABS, STATUS & GROUP ROTATION
+    // 2. SIDEBAR, TABS, STATUS & GROUP MANAGEMENT
     // ==========================================
     function switchSidebarTab(tab) {
       document.getElementById('tab-chats').classList.toggle('active', tab === 'chats');
@@ -950,8 +997,8 @@
       renderSidebar();
     });
 
-    socket.on('user_list', (allUsers) => {
-      friends = allUsers.filter(u => u.username !== myUsernameKey);
+    socket.on('user_list', (myContacts) => {
+      friends = myContacts.filter(u => u.username !== myUsernameKey);
       renderSidebar();
       updateHeaderStatus();
     });
@@ -1007,11 +1054,11 @@
 
       const dmHeader = document.createElement('div');
       dmHeader.className = 'section-label';
-      dmHeader.textContent = 'Friends';
+      dmHeader.textContent = 'My Contacts';
       list.appendChild(dmHeader);
 
       if (friends.length === 0) {
-        list.innerHTML += '<div style="padding:16px; color:#8696a0; font-size:13px;">Waiting for friends to register...</div>';
+        list.innerHTML += '<div style="padding:16px; color:#8696a0; font-size:13px;">No contacts added yet. Type a friend\'s exact username above and tap <b>+ Add</b>.</div>';
         return;
       }
 
@@ -1029,7 +1076,10 @@
               <div class="chat-item-sub">${f.online ? 'Online' : formatLastSeen(f.lastSeen)}</div>
             </div>
           </div>
-          ${unread > 0 ? `<span class="badge">${unread}</span>` : ''}
+          <div style="display:flex; align-items:center; gap:6px;">
+            ${unread > 0 ? `<span class="badge">${unread}</span>` : ''}
+            <button class="act-btn danger" title="Remove contact" onclick="removeFriendContact(event, '${f.username}', '${f.displayName.replace(/'/g, "\\'")}')">✕</button>
+          </div>
         `;
         item.onclick = () => selectChat('dm', f.username, f.displayName);
         list.appendChild(item);
@@ -1048,11 +1098,11 @@
             </div>
           </div>
         </div>
-        <div class="section-label">Recent Updates (24h)</div>
+        <div class="section-label">Contacts Updates (24h)</div>
       `;
 
       if (allStatuses.length === 0) {
-        list.innerHTML += '<div style="padding:16px; color:#8696a0; font-size:13px;">No active stories right now.</div>';
+        list.innerHTML += '<div style="padding:16px; color:#8696a0; font-size:13px;">No active stories from your contacts.</div>';
         return;
       }
 
@@ -1136,7 +1186,7 @@
       const checklist = document.getElementById('group-members-checklist');
       const readyFriends = friends.filter(f => f.publicKey);
       checklist.innerHTML = readyFriends.length === 0
-        ? '<div style="font-size:13px; color:#8696a0;">No friends with encryption keys registered yet.</div>'
+        ? '<div style="font-size:13px; color:#8696a0;">Add at least one friend to your contacts first.</div>'
         : readyFriends.map(f => `<label style="display:flex;align-items:center;gap:10px;font-size:14px;"><input type="checkbox" value="${f.username}" /> ${f.displayName}</label>`).join('');
       document.getElementById('new-group-name').value = '';
       document.getElementById('group-modal').style.display = 'flex';
@@ -1177,6 +1227,19 @@
       document.getElementById('group-manage-modal').style.display = 'none';
     }
 
+    function deleteCurrentGroup() {
+      if (!activeChat || activeChat.type !== 'group') return;
+      if (!confirm(`Permanently delete group "${activeChat.title}" and all its encrypted messages for everyone?`)) return;
+      socket.emit('delete_group', activeChat.id);
+      document.getElementById('group-manage-modal').style.display = 'none';
+    }
+
+    function leaveCurrentGroup() {
+      if (!activeChat || activeChat.type !== 'group') return;
+      if (!confirm(`Leave group "${activeChat.title}"?`)) return;
+      socket.emit('leave_group', activeChat.id);
+    }
+
     // ==========================================
     // 3. CHAT SELECTION, SAFETY NUMBER & PINNING
     // ==========================================
@@ -1192,7 +1255,9 @@
       document.getElementById('video-call-btn').style.display = type === 'dm' ? 'inline-block' : 'none';
 
       const grp = type === 'group' ? groups.find(g => g.id === id) : null;
-      document.getElementById('group-manage-btn').style.display = (grp && grp.createdBy === myUsernameKey) ? 'inline-block' : 'none';
+      const isCreator = grp && grp.createdBy === myUsernameKey;
+      document.getElementById('group-manage-btn').style.display = isCreator ? 'inline-block' : 'none';
+      document.getElementById('group-leave-btn').style.display = (grp && !isCreator) ? 'inline-block' : 'none';
 
       document.getElementById('empty-state').style.display = 'none';
       document.getElementById('messages').style.display = 'flex';
@@ -1203,7 +1268,6 @@
       renderPinnedBanner();
       renderSidebar();
 
-      // Instant render from IndexedDB cache while fresh server messages load
       const cached = await LocalStore.loadChatHistory(chatKey);
       if (cached && !chatHistory[chatKey]) {
         chatHistory[chatKey] = cached;
@@ -1560,7 +1624,6 @@
         if (socket.connected) {
           socket.emit('send_message', wirePayload);
         } else {
-          // Offline Outbox: render optimistically with clock tick and queue in IndexedDB
           await LocalStore.enqueueOutbox(wirePayload);
           const chatKey = `${activeChat.type}:${activeChat.id}`;
           if (!chatHistory[chatKey]) chatHistory[chatKey] = [];
