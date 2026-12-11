@@ -1,0 +1,2050 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#202c33" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>E2EE Private Messenger</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #111b21; color: #e9edef; height: 100vh; display: flex; justify-content: center; overflow: hidden; }
+
+    /* Login */
+    #login-screen { display: flex; flex-direction: column; justify-content: center; align-items: center; width: 100%; max-width: 360px; gap: 12px; padding: 20px; }
+    .login-hint { font-size: 12px; color: #8696a0; text-align: center; margin-bottom: 6px; }
+    #login-screen input { width: 100%; padding: 12px; border-radius: 8px; border: 1px solid #2a3942; background: #202c33; color: white; font-size: 16px; outline: none; }
+    #login-screen input:focus { border-color: #00a884; }
+    #pin-input { letter-spacing: 6px; text-align: center; font-weight: bold; font-size: 20px; }
+    #login-screen button { width: 100%; padding: 12px; border-radius: 8px; border: none; background: #00a884; color: #111b21; font-weight: bold; font-size: 16px; cursor: pointer; }
+    #auth-error { color: #f15c6d; font-size: 13px; min-height: 18px; text-align: center; }
+
+    /* App Layout */
+    #app-screen { display: none; width: 100%; max-width: 1100px; height: 100vh; background: #0b141a; border-left: 1px solid #222d34; border-right: 1px solid #222d34; }
+    
+    /* Sidebar */
+    #sidebar { width: 32%; min-width: 260px; background: #111b21; border-right: 1px solid #222d34; display: flex; flex-direction: column; }
+    #my-profile { padding: 12px 14px; background: #202c33; border-bottom: 1px solid #222d34; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .profile-left { display: flex; align-items: center; gap: 10px; font-weight: bold; color: #00a884; cursor: pointer; }
+    .avatar {
+      width: 36px; height: 36px; border-radius: 50%; background: #2a3942; color: #e9edef;
+      display: flex; justify-content: center; align-items: center; font-weight: bold; font-size: 14px;
+      overflow: hidden; flex-shrink: 0; border: 1px solid #374852;
+    }
+    .avatar img { width: 100%; height: 100%; object-fit: cover; }
+    .sidebar-actions { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+    .icon-pill-btn { background: #2a3942; border: none; color: #aebac1; font-size: 12px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+    .icon-pill-btn:hover { background: #374852; color: #fff; }
+
+    #offline-banner { display: none; background: #f15c6d; color: #fff; font-size: 12px; text-align: center; padding: 5px; font-weight: bold; }
+
+    .sidebar-tabs { display: flex; background: #202c33; border-bottom: 1px solid #222d34; }
+    .tab-btn { flex: 1; padding: 10px; background: none; border: none; color: #8696a0; font-weight: bold; font-size: 13px; cursor: pointer; border-bottom: 2px solid transparent; }
+    .tab-btn.active { color: #00a884; border-bottom-color: #00a884; }
+
+    .section-label { padding: 8px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; color: #8696a0; background: #111b21; border-bottom: 1px solid #1c272e; }
+    #chat-list, #status-list { flex: 1; overflow-y: auto; }
+    #status-list { display: none; }
+
+    .chat-item { padding: 12px 14px; border-bottom: 1px solid #1c272e; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .chat-item:hover { background: #202c33; }
+    .chat-item.active { background: #2a3942; }
+    .chat-item-info { display: flex; align-items: center; gap: 10px; overflow: hidden; }
+    .chat-item-title { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chat-item-sub { font-size: 11px; color: #8696a0; }
+    .dot-online { color: #00a884; font-size: 10px; }
+    .badge { background: #00a884; color: #111b21; font-size: 11px; font-weight: bold; padding: 2px 7px; border-radius: 12px; flex-shrink: 0; }
+    .status-ring { border: 2px solid #00a884; padding: 2px; }
+
+    /* Chat Area */
+    #chat-area { flex: 1; display: flex; flex-direction: column; background: #0b141a; overflow: hidden; position: relative; }
+    #chat-header {
+      padding: 10px 14px; background: #202c33; border-bottom: 1px solid #222d34;
+      display: flex; justify-content: space-between; align-items: center; min-height: 58px; gap: 8px;
+    }
+    .header-left { display: flex; align-items: center; gap: 10px; overflow: hidden; }
+    #back-btn { display: none; background: none; border: none; color: #aebac1; font-size: 20px; cursor: pointer; }
+    #active-chat-name { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #chat-subtitle { font-size: 12px; color: #00a884; height: 15px; }
+    .header-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+    #ttl-select {
+      background: #2a3942; color: #e9edef; border: 1px solid #374852;
+      border-radius: 8px; padding: 5px 6px; font-size: 12px; outline: none; cursor: pointer;
+    }
+
+    .e2ee-notice {
+      align-self: center; background: #182229; color: #ffd279;
+      font-size: 11px; padding: 6px 12px; border-radius: 8px; text-align: center;
+      max-width: 85%; margin-bottom: 6px; border: 1px solid rgba(255, 210, 121, 0.2); cursor: pointer;
+    }
+
+    #pinned-banner {
+      display: none; justify-content: space-between; align-items: center;
+      background: #182229; padding: 7px 14px; border-bottom: 1px solid #222d34;
+      font-size: 12px; cursor: pointer;
+    }
+    .pinned-left { display: flex; align-items: center; gap: 8px; overflow: hidden; color: #d1d7db; }
+    .pinned-left span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    #search-bar { display: none; padding: 8px 16px; background: #182229; border-bottom: 1px solid #222d34; gap: 8px; }
+    #search-input { flex: 1; padding: 7px 12px; border-radius: 8px; border: none; background: #2a3942; color: white; font-size: 13px; outline: none; }
+
+    #empty-state { flex: 1; display: flex; justify-content: center; align-items: center; color: #8696a0; font-size: 15px; text-align: center; padding: 20px; }
+    #messages { flex: 1; padding: 16px 20px; overflow-y: auto; display: none; flex-direction: column; gap: 12px; }
+    
+    .msg-row { display: flex; align-items: center; gap: 8px; position: relative; transition: transform 0.15s ease-out; }
+    .msg-row.mine { justify-content: flex-end; }
+    .msg-row.theirs { justify-content: flex-start; }
+    .msg-row.highlight .msg { box-shadow: 0 0 0 2px #00a884; }
+
+    .msg { max-width: 75%; padding: 6px 9px; border-radius: 8px; font-size: 14px; line-height: 1.4; word-wrap: break-word; position: relative; }
+    .msg.mine { background: #005c4b; border-top-right-radius: 0; }
+    .msg.theirs { background: #202c33; border-top-left-radius: 0; }
+    .msg.has-reaction { margin-bottom: 10px; }
+    .group-sender { font-size: 11px; font-weight: bold; color: #53bdeb; margin-bottom: 3px; }
+    .deleted-text { font-style: italic; color: #8696a0; }
+
+    .view-once-pill {
+      display: flex; align-items: center; gap: 8px;
+      background: rgba(0,0,0,0.28); padding: 8px 12px; border-radius: 8px;
+      font-size: 13px; font-weight: 500; cursor: pointer; margin-bottom: 4px;
+    }
+    .view-once-pill.opened { opacity: 0.6; cursor: default; font-style: italic; }
+
+    .quoted-msg {
+      background: rgba(0, 0, 0, 0.25); border-left: 3px solid #00a884;
+      border-radius: 4px; padding: 4px 8px; margin-bottom: 5px; font-size: 12px; cursor: pointer;
+    }
+    .quoted-sender { font-weight: bold; color: #00a884; margin-bottom: 2px; }
+    .quoted-text { color: #d1d7db; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+
+    .msg-actions {
+      opacity: 0; pointer-events: none; transition: opacity 0.15s;
+      display: flex; align-items: center; gap: 3px;
+      background: #202c33; border: 1px solid #2a3942; padding: 3px 6px; border-radius: 20px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.45); z-index: 10; flex-shrink: 0;
+    }
+    .msg-row:hover .msg-actions, .msg-row.show-actions .msg-actions { opacity: 1; pointer-events: auto; }
+    .emoji-opt { background: none; border: none; font-size: 15px; cursor: pointer; padding: 2px; transition: transform 0.1s; }
+    .emoji-opt:hover { transform: scale(1.25); }
+    .act-btn { background: none; border: none; color: #aebac1; font-size: 13px; cursor: pointer; padding: 2px 4px; }
+    .act-btn:hover { color: #ffffff; }
+    .act-btn.danger:hover { color: #f15c6d; }
+
+    .reaction-pill {
+      position: absolute; bottom: -14px; right: 8px;
+      background: #202c33; border: 1px solid #111b21;
+      border-radius: 12px; padding: 1px 6px; font-size: 12px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+    }
+    .msg.theirs .reaction-pill { right: auto; left: 8px; }
+
+    .msg-text { padding: 2px 3px; }
+    .msg-text a { color: #53bdeb; text-decoration: underline; }
+    .chat-media { max-width: 100%; max-height: 290px; border-radius: 6px; display: block; margin-bottom: 4px; cursor: pointer; }
+    audio.chat-audio { width: 230px; max-width: 100%; height: 38px; margin-bottom: 2px; border-radius: 20px; }
+    .meta { display: flex; justify-content: flex-end; align-items: center; gap: 4px; font-size: 10px; color: #8696a0; margin-top: 2px; padding: 0 3px; }
+    .ticks { font-weight: bold; color: #8696a0; }
+    .ticks.read { color: #53bdeb; }
+
+    #context-banner {
+      display: none; justify-content: space-between; align-items: center;
+      background: #182229; padding: 8px 16px; border-top: 1px solid #222d34;
+    }
+    .banner-box { border-left: 3px solid #00a884; padding-left: 10px; overflow: hidden; }
+    #banner-title { font-size: 12px; font-weight: bold; color: #00a884; }
+    #banner-text { font-size: 13px; color: #8696a0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #close-banner-btn { background: none; border: none; color: #8696a0; font-size: 18px; cursor: pointer; padding: 4px 8px; }
+
+    #chat-form { display: none; align-items: center; gap: 8px; padding: 10px 14px; background: #202c33; }
+    .circle-btn {
+      width: 38px; height: 38px; border-radius: 50%; border: none;
+      background: #2a3942; color: #aebac1; font-size: 18px;
+      cursor: pointer; display: flex; justify-content: center; align-items: center; flex-shrink: 0;
+    }
+    .circle-btn:hover { background: #374852; color: #ffffff; }
+    #view-once-toggle.active { background: #00a884; color: #111b21; font-weight: bold; }
+    #mic-btn { background: #00a884; color: #111b21; font-size: 18px; }
+    #msg-input { flex: 1; padding: 11px 15px; border-radius: 20px; border: none; background: #2a3942; color: white; outline: none; font-size: 15px; }
+    #send-btn { display: none; padding: 10px 18px; border-radius: 20px; border: none; background: #00a884; color: #111b21; font-weight: bold; cursor: pointer; }
+
+    #recording-bar {
+      display: none; flex: 1; align-items: center; justify-content: space-between;
+      background: #2a3942; padding: 6px 14px; border-radius: 20px;
+    }
+    .rec-indicator { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+    .rec-dot { width: 10px; height: 10px; background: #f15c6d; border-radius: 50%; animation: pulse 1s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+    #cancel-rec-btn { background: transparent; border: none; color: #f15c6d; font-size: 18px; cursor: pointer; padding: 4px 8px; }
+    #send-rec-btn { background: #00a884; border: none; color: #111b21; font-weight: bold; border-radius: 16px; padding: 6px 14px; cursor: pointer; }
+
+    /* Modals & Overlays */
+    .overlay-modal {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.82);
+      justify-content: center; align-items: center; z-index: 100; padding: 20px;
+    }
+    .modal-card { background: #202c33; padding: 20px; border-radius: 12px; width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 12px; }
+    .modal-card input[type="text"], .modal-card input[type="password"], .modal-card textarea {
+      padding: 10px; border-radius: 8px; border: 1px solid #374852; background: #111b21; color: white; font-size: 14px; width: 100%;
+    }
+    .modal-btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+    .modal-btns button { padding: 9px 14px; border-radius: 8px; border: none; font-weight: bold; cursor: pointer; }
+    .del-option-btn {
+      width: 100%; text-align: right; background: transparent; border: none;
+      color: #00a884; font-size: 14px; font-weight: bold; padding: 10px 6px; cursor: pointer;
+    }
+    .del-option-btn:hover { background: rgba(255,255,255,0.05); border-radius: 6px; }
+
+    #call-overlay {
+      display: none; position: fixed; inset: 0; background: #0b141a; z-index: 200;
+      flex-direction: column; justify-content: space-between; align-items: center; padding: 24px;
+    }
+    .video-stage { position: relative; width: 100%; max-width: 800px; flex: 1; display: flex; justify-content: center; align-items: center; overflow: hidden; border-radius: 12px; background: #111b21; margin: 16px 0; }
+    #remote-video { width: 100%; height: 100%; object-fit: cover; }
+    #local-video { position: absolute; bottom: 14px; right: 14px; width: 120px; height: 160px; object-fit: cover; border-radius: 10px; border: 2px solid #00a884; background: #202c33; }
+    .call-controls { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+    .call-btn { width: 50px; height: 50px; border-radius: 50%; border: none; font-size: 19px; cursor: pointer; display: flex; justify-content: center; align-items: center; background: #2a3942; color: white; }
+    .call-btn.hangup { background: #f15c6d; }
+    .call-btn.accept { background: #00a884; color: #111b21; }
+
+    #story-viewer { flex-direction: column; text-align: center; }
+    #story-content { max-width: 420px; width: 100%; padding: 24px; border-radius: 14px; min-height: 360px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; position: relative; }
+    #story-content img { max-width: 100%; max-height: 340px; border-radius: 10px; }
+
+    @media (max-width: 680px) {
+      #sidebar { width: 100%; }
+      #chat-area { display: none; width: 100%; }
+      #app-screen.in-chat #sidebar { display: none; }
+      #app-screen.in-chat #chat-area { display: flex; }
+      #back-btn { display: inline-block; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Login -->
+  <div id="login-screen">
+    <h2>🔐 E2EE Messenger</h2>
+    <p class="login-hint">Messages, media & calls are encrypted end-to-end.<br>Enter your name & 4-digit PIN.</p>
+    <input id="username-input" type="text" placeholder="Your name (e.g., Ganesh)" autocomplete="off" />
+    <input id="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="4-digit PIN" />
+    <button onclick="loginFromInput()">Unlock / Register</button>
+    <div id="auth-error"></div>
+  </div>
+
+  <!-- Main App -->
+  <div id="app-screen">
+    <div id="sidebar">
+      <div id="offline-banner">⚠️ Offline — Messages queued & will encrypt/send on reconnect</div>
+      <div id="my-profile">
+        <div class="profile-left" title="Tap to change photo" onclick="document.getElementById('avatar-input').click()">
+          <div class="avatar" id="my-avatar">?</div>
+          <span id="me-name"></span>
+        </div>
+        <input type="file" id="avatar-input" accept="image/*" hidden />
+        <div class="sidebar-actions">
+          <button class="icon-pill-btn" onclick="openKeyBackupModal()" title="Backup / Restore E2EE Key">🔑</button>
+          <button class="icon-pill-btn" onclick="enableBackgroundPush()" title="Enable Lock-Screen Push">🔔</button>
+          <button class="icon-pill-btn" onclick="openGroupModal()">+ Group</button>
+          <button class="icon-pill-btn" onclick="logout()">Exit</button>
+        </div>
+      </div>
+
+      <div class="sidebar-tabs">
+        <button class="tab-btn active" id="tab-chats" onclick="switchSidebarTab('chats')">💬 Chats</button>
+        <button class="tab-btn" id="tab-status" onclick="switchSidebarTab('status')">⭕ Status</button>
+      </div>
+
+      <div id="chat-list"></div>
+      <div id="status-list"></div>
+    </div>
+
+    <div id="chat-area">
+      <div id="chat-header">
+        <div class="header-left">
+          <button id="back-btn" onclick="closeMobileChat()">←</button>
+          <div class="avatar" id="active-avatar">🔐</div>
+          <div>
+            <h3 id="active-chat-name">Select a chat</h3>
+            <div id="chat-subtitle"></div>
+          </div>
+        </div>
+        <div class="header-controls" id="header-controls" style="display:none;">
+          <button class="icon-pill-btn" id="group-manage-btn" style="display:none;" onclick="openGroupManageModal()" title="Manage Group & Rotate Key">👥⚙️</button>
+          <button class="icon-pill-btn" id="audio-call-btn" onclick="startCall('audio')" title="Voice Call">📞</button>
+          <button class="icon-pill-btn" id="video-call-btn" onclick="startCall('video')" title="Video Call">📹</button>
+          <button class="icon-pill-btn" onclick="toggleSearch()" title="Search">🔍</button>
+          <select id="ttl-select" title="Disappearing timer">
+            <option value="0">⏳ Off</option>
+            <option value="30">⏳ 30s</option>
+            <option value="300">⏳ 5m</option>
+            <option value="3600">⏳ 1h</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="pinned-banner" onclick="jumpToPinned()">
+        <div class="pinned-left">
+          <span>📌</span>
+          <span id="pinned-text"></span>
+        </div>
+        <button class="icon-pill-btn" onclick="event.stopPropagation(); unpinMessage()">✕</button>
+      </div>
+
+      <div id="search-bar">
+        <input id="search-input" type="text" placeholder="Search decrypted messages..." oninput="renderMessages()" />
+        <button class="icon-pill-btn" onclick="toggleSearch()">✕</button>
+      </div>
+
+      <div id="empty-state">Select a friend or group to start an end-to-end encrypted chat.</div>
+      <div id="messages"></div>
+
+      <div id="context-banner">
+        <div class="banner-box">
+          <div id="banner-title"></div>
+          <div id="banner-text"></div>
+        </div>
+        <button type="button" id="close-banner-btn" onclick="clearContextBanner()">✕</button>
+      </div>
+
+      <form id="chat-form">
+        <input type="file" id="media-input" accept="image/*,video/*" hidden />
+        <button type="button" id="attach-btn" class="circle-btn" title="Send encrypted photo or video">+</button>
+        <button type="button" id="view-once-toggle" class="circle-btn" title="Toggle View-Once" onclick="toggleViewOnce()">①</button>
+        
+        <input id="msg-input" type="text" placeholder="Encrypted message..." autocomplete="off" />
+        
+        <div id="recording-bar">
+          <div class="rec-indicator">
+            <span class="rec-dot"></span>
+            <span id="rec-timer">0:00</span>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" id="cancel-rec-btn">✕</button>
+            <button type="button" id="send-rec-btn">Send</button>
+          </div>
+        </div>
+
+        <button type="button" id="mic-btn" class="circle-btn" title="Record encrypted voice note">🎤</button>
+        <button type="submit" id="send-btn">Send</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Key Backup & Multi-Device Restore Modal -->
+  <div id="key-backup-modal" class="overlay-modal" onclick="this.style.display='none'">
+    <div class="modal-card" onclick="event.stopPropagation()">
+      <h3>🔑 Encrypted Key Backup & Sync</h3>
+      <p style="font-size:12px; color:#8696a0;">Export your private key encrypted with a recovery passphrase to transfer your chat history to another phone or browser.</p>
+      <input type="password" id="backup-passphrase" placeholder="Recovery passphrase (min 6 chars)" />
+      <div style="display:flex; gap:8px;">
+        <button style="flex:1; background:#00a884; color:#111b21; padding:9px; border-radius:8px; border:none; font-weight:bold; cursor:pointer;" onclick="exportEncryptedKeyBackup()">⬇️ Export Key File</button>
+        <button style="flex:1; background:#2a3942; color:#fff; padding:9px; border-radius:8px; border:none; font-weight:bold; cursor:pointer;" onclick="document.getElementById('key-import-file').click()">⬆️ Import Key File</button>
+      </div>
+      <input type="file" id="key-import-file" accept=".json" hidden onchange="importEncryptedKeyBackup(event)" />
+      <div class="modal-btns">
+        <button style="background:#374852; color:#fff;" onclick="document.getElementById('key-backup-modal').style.display='none'">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Safety Number Verification Modal -->
+  <div id="safety-modal" class="overlay-modal" onclick="this.style.display='none'">
+    <div class="modal-card" onclick="event.stopPropagation()">
+      <h3>🔐 Verify Safety Number</h3>
+      <p style="font-size:12px; color:#8696a0;">Compare this 60-digit code with your friend to verify end-to-end encryption:</p>
+      <div id="safety-number-box" style="font-family:monospace; font-size:15px; letter-spacing:2px; background:#111b21; padding:12px; border-radius:8px; text-align:center; color:#00a884; line-height:1.6;"></div>
+      <div class="modal-btns">
+        <button style="background:#00a884; color:#111b21;" onclick="document.getElementById('safety-modal').style.display='none'">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="delete-modal" class="overlay-modal" onclick="closeDeleteModal()">
+    <div class="modal-card" onclick="event.stopPropagation()">
+      <div style="font-size:15px; color:#d1d7db; margin-bottom:4px;">Delete message?</div>
+      <button id="del-everyone-btn" class="del-option-btn" onclick="confirmDelete('everyone')">Delete for everyone</button>
+      <button class="del-option-btn" onclick="confirmDelete('me')">Delete for me</button>
+      <button class="del-option-btn" style="color:#8696a0;" onclick="closeDeleteModal()">Cancel</button>
+    </div>
+  </div>
+
+  <!-- Create Group Modal -->
+  <div id="group-modal" class="overlay-modal">
+    <div class="modal-card">
+      <h3>Create Encrypted Group</h3>
+      <input type="text" id="new-group-name" placeholder="Group name (e.g., Weekend Squad)" />
+      <div style="font-size:12px; color:#8696a0;">Select friends to share group key with:</div>
+      <div id="group-members-checklist" style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;"></div>
+      <div class="modal-btns">
+        <button style="background:#374852; color:#fff;" onclick="closeGroupModal()">Cancel</button>
+        <button style="background:#00a884; color:#111b21;" onclick="submitCreateGroup()">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Manage Group & Rotate Key Modal -->
+  <div id="group-manage-modal" class="overlay-modal">
+    <div class="modal-card">
+      <h3>👥 Group Members & Key Rotation</h3>
+      <p style="font-size:12px; color:#8696a0;">Adding or removing members automatically rotates the group AES key for forward secrecy.</p>
+      <div id="manage-members-checklist" style="max-height:200px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;"></div>
+      <div class="modal-btns">
+        <button style="background:#374852; color:#fff;" onclick="document.getElementById('group-manage-modal').style.display='none'">Cancel</button>
+        <button style="background:#00a884; color:#111b21;" onclick="submitUpdateGroupMembers()">Save & Rotate Key</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Post Status Modal -->
+  <div id="status-modal" class="overlay-modal">
+    <div class="modal-card">
+      <h3>Post 24h Status</h3>
+      <textarea id="status-text-input" rows="3" placeholder="Type a status update..."></textarea>
+      <input type="file" id="status-file-input" accept="image/*" />
+      <div class="modal-btns">
+        <button style="background:#374852; color:#fff;" onclick="document.getElementById('status-modal').style.display='none'">Cancel</button>
+        <button style="background:#00a884; color:#111b21;" onclick="submitStatus()">Post</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- View-Once Viewer -->
+  <div id="view-once-modal" class="overlay-modal" onclick="closeViewOnceModal()">
+    <div style="max-width:90vw; max-height:85vh; text-align:center;" onclick="event.stopPropagation()">
+      <div id="view-once-container"></div>
+      <button class="icon-pill-btn" style="margin-top:14px; padding:8px 18px;" onclick="closeViewOnceModal()">Close & Destroy</button>
+    </div>
+  </div>
+
+  <!-- Story Viewer -->
+  <div id="story-viewer" class="overlay-modal" onclick="closeStoryViewer()">
+    <div id="story-content" onclick="event.stopPropagation()">
+      <div style="position:absolute; top:12px; left:14px; font-weight:bold; font-size:14px;" id="story-author"></div>
+      <button style="position:absolute; top:10px; right:12px; background:none; border:none; color:#fff; font-size:20px; cursor:pointer;" onclick="closeStoryViewer()">✕</button>
+      <div id="story-body" style="margin-top:20px; font-size:18px;"></div>
+      <div id="story-viewers-bar" style="position:absolute; bottom:12px; font-size:12px; color:#d1d7db;"></div>
+    </div>
+  </div>
+
+  <!-- WebRTC Call Overlay (with Camera Flip & Screen Share) -->
+  <div id="call-overlay">
+    <div style="text-align:center;">
+      <h2 id="call-partner-name">Calling...</h2>
+      <div id="call-status-text" style="color:#00a884; font-size:14px; margin-top:4px;">Ringing...</div>
+    </div>
+    <div class="video-stage">
+      <video id="remote-video" autoplay playsinline></video>
+      <video id="local-video" autoplay muted playsinline></video>
+    </div>
+    <div class="call-controls" id="incoming-call-controls" style="display:none;">
+      <button class="call-btn accept" onclick="acceptIncomingCall()">📞</button>
+      <button class="call-btn hangup" onclick="rejectIncomingCall()">✕</button>
+    </div>
+    <div class="call-controls" id="active-call-controls" style="display:none;">
+      <button class="call-btn" id="mute-audio-btn" onclick="toggleCallAudio()" title="Mute/Unmute">🎤</button>
+      <button class="call-btn" id="toggle-video-btn" onclick="toggleCallVideo()" title="Camera On/Off">📹</button>
+      <button class="call-btn" id="flip-cam-btn" onclick="flipCallCamera()" title="Flip Front/Rear Camera">🔄</button>
+      <button class="call-btn" id="screen-share-btn" onclick="toggleScreenShare()" title="Share Screen">🖥️</button>
+      <button class="call-btn hangup" onclick="endActiveCall()" title="End Call">📵</button>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+    // ==========================================
+    // 0A. INDEXEDDB LOCAL CACHE & OFFLINE OUTBOX
+    // ==========================================
+    const LocalStore = {
+      db: null,
+      async init() {
+        return new Promise((resolve) => {
+          const req = indexedDB.open('e2ee_messenger_cache', 1);
+          req.onupgradeneeded = (e) => {
+            const d = e.target.result;
+            if (!d.objectStoreNames.contains('chats')) d.createObjectStore('chats');
+            if (!d.objectStoreNames.contains('outbox')) d.createObjectStore('outbox', { keyPath: 'id' });
+          };
+          req.onsuccess = (e) => { this.db = e.target.result; resolve(); };
+          req.onerror = () => resolve();
+        });
+      },
+      async saveChatHistory(chatKey, messages) {
+        if (!this.db) return;
+        const tx = this.db.transaction('chats', 'readwrite');
+        tx.objectStore('chats').put(messages, chatKey);
+      },
+      async loadChatHistory(chatKey) {
+        if (!this.db) return null;
+        return new Promise((resolve) => {
+          const tx = this.db.transaction('chats', 'readonly');
+          const req = tx.objectStore('chats').get(chatKey);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+      },
+      async enqueueOutbox(item) {
+        if (!this.db) return;
+        const tx = this.db.transaction('outbox', 'readwrite');
+        tx.objectStore('outbox').put(item);
+      },
+      async getAllOutbox() {
+        if (!this.db) return [];
+        return new Promise((resolve) => {
+          const tx = this.db.transaction('outbox', 'readonly');
+          const req = tx.objectStore('outbox').getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => resolve([]);
+        });
+      },
+      async removeOutbox(id) {
+        if (!this.db) return;
+        const tx = this.db.transaction('outbox', 'readwrite');
+        tx.objectStore('outbox').delete(id);
+      }
+    };
+    LocalStore.init();
+
+    // ==========================================
+    // 0B. WEB CRYPTO E2EE + PBKDF2 BACKUP ENGINE
+    // ==========================================
+    const E2EE = {
+      myKeyPair: null,
+      myPublicJwk: null,
+      myPrivateJwk: null,
+      sharedKeyCache: new Map(),
+      groupKeyCache: new Map(),
+      decryptedMediaCache: new Map(),
+
+      bufToB64(buf) {
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin);
+      },
+
+      b64ToBuf(b64) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes.buffer;
+      },
+
+      async initIdentity(usernameKey) {
+        const storageKey = `e2ee_keypair_${usernameKey}`;
+        const saved = localStorage.getItem(storageKey);
+        if (saved) {
+          const { pub, priv } = JSON.parse(saved);
+          const publicKey = await crypto.subtle.importKey('jwk', pub, { name: 'ECDH', namedCurve: 'P-256' }, true, []);
+          const privateKey = await crypto.subtle.importKey('jwk', priv, { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+          this.myKeyPair = { publicKey, privateKey };
+          this.myPublicJwk = pub;
+          this.myPrivateJwk = priv;
+          return pub;
+        }
+
+        const keyPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+        const pub = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
+        const priv = await crypto.subtle.exportKey('jwk', keyPair.privateKey);
+        localStorage.setItem(storageKey, JSON.stringify({ pub, priv }));
+        this.myKeyPair = keyPair;
+        this.myPublicJwk = pub;
+        this.myPrivateJwk = priv;
+        return pub;
+      },
+
+      async deriveBackupKey(passphrase, salt) {
+        const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+        return crypto.subtle.deriveKey(
+          { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+          keyMat,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['encrypt', 'decrypt']
+        );
+      },
+
+      async exportKeyBundle(usernameKey, passphrase) {
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const backupKey = await this.deriveBackupKey(passphrase, salt);
+        const payload = new TextEncoder().encode(JSON.stringify({ pub: this.myPublicJwk, priv: this.myPrivateJwk }));
+        const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, backupKey, payload);
+        return JSON.stringify({
+          version: 1,
+          username: usernameKey,
+          salt: this.bufToB64(salt),
+          iv: this.bufToB64(iv),
+          ciphertext: this.bufToB64(cipher)
+        }, null, 2);
+      },
+
+      async importKeyBundle(usernameKey, jsonStr, passphrase) {
+        const bundle = JSON.parse(jsonStr);
+        if (bundle.username !== usernameKey) throw new Error('This backup file belongs to a different username.');
+        const backupKey = await this.deriveBackupKey(passphrase, new Uint8Array(this.b64ToBuf(bundle.salt)));
+        const plain = await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: new Uint8Array(this.b64ToBuf(bundle.iv)) },
+          backupKey,
+          this.b64ToBuf(bundle.ciphertext)
+        );
+        const { pub, priv } = JSON.parse(new TextDecoder().decode(plain));
+        localStorage.setItem(`e2ee_keypair_${usernameKey}`, JSON.stringify({ pub, priv }));
+        this.sharedKeyCache.clear();
+        this.groupKeyCache.clear();
+        return this.initIdentity(usernameKey);
+      },
+
+      async getSharedAesKey(peerUsername, peerPublicJwk) {
+        if (!peerPublicJwk || !this.myKeyPair) return null;
+        const cacheId = `${peerUsername}:${peerPublicJwk.x}`;
+        if (this.sharedKeyCache.has(cacheId)) return this.sharedKeyCache.get(cacheId);
+
+        const peerPubKey = await crypto.subtle.importKey('jwk', peerPublicJwk, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+        const rawBits = await crypto.subtle.deriveBits({ name: 'ECDH', public: peerPubKey }, this.myKeyPair.privateKey, 256);
+
+        const hkdfKey = await crypto.subtle.importKey('raw', rawBits, 'HKDF', false, ['deriveKey']);
+        const aesKey = await crypto.subtle.deriveKey(
+          {
+            name: 'HKDF',
+            hash: 'SHA-256',
+            salt: new Uint8Array(32),
+            info: new TextEncoder().encode('messenger-e2ee-v1')
+          },
+          hkdfKey,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['encrypt', 'decrypt']
+        );
+
+        this.sharedKeyCache.set(cacheId, aesKey);
+        return aesKey;
+      },
+
+      async encryptJson(aesKey, obj) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const encoded = new TextEncoder().encode(JSON.stringify(obj));
+        const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, encoded);
+        return JSON.stringify({ iv: this.bufToB64(iv), ct: this.bufToB64(cipherBuf) });
+      },
+
+      async decryptJson(aesKey, ciphertextStr) {
+        if (!ciphertextStr || !aesKey) return null;
+        try {
+          const { iv, ct } = JSON.parse(ciphertextStr);
+          const plainBuf = await crypto.subtle.decrypt(
+            { name: 'AES-GCM', iv: new Uint8Array(this.b64ToBuf(iv)) },
+            aesKey,
+            this.b64ToBuf(ct)
+          );
+          return JSON.parse(new TextDecoder().decode(plainBuf));
+        } catch (e) {
+          return { text: '⚠️ Encrypted with previous device key (import backup key to read)', error: true };
+        }
+      },
+
+      async encryptBinary(aesKey, arrayBuffer) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, arrayBuffer);
+        return { encryptedBlob: new Blob([cipherBuf]), ivB64: this.bufToB64(iv) };
+      },
+
+      async decryptMediaUrl(aesKey, mediaUrl, ivB64, mimeType) {
+        const cacheKey = `${mediaUrl}:${ivB64}`;
+        if (this.decryptedMediaCache.has(cacheKey)) return this.decryptedMediaCache.get(cacheKey);
+
+        const res = await fetch(mediaUrl);
+        const cipherBuf = await res.arrayBuffer();
+        const plainBuf = await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: new Uint8Array(this.b64ToBuf(ivB64)) },
+          aesKey,
+          cipherBuf
+        );
+        const blobUrl = URL.createObjectURL(new Blob([plainBuf], { type: mimeType }));
+        this.decryptedMediaCache.set(cacheKey, blobUrl);
+        return blobUrl;
+      },
+
+      async generateGroupAesKey() {
+        return crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+      },
+
+      async exportGroupKey(aesKey) {
+        const raw = await crypto.subtle.exportKey('raw', aesKey);
+        return this.bufToB64(raw);
+      },
+
+      async importGroupKey(rawB64) {
+        return crypto.subtle.importKey('raw', this.b64ToBuf(rawB64), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      },
+
+      async computeSafetyNumber(peerPubJwk) {
+        if (!this.myPublicJwk || !peerPubJwk) return 'Unavailable';
+        const sorted = [this.myPublicJwk.x, peerPubJwk.x].sort().join(':');
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sorted));
+        const bytes = new Uint8Array(hash);
+        let digits = '';
+        for (let i = 0; i < 30; i += 2) {
+          const num = ((bytes[i] << 8) | bytes[i + 1]) % 10000;
+          digits += String(num).padStart(4, '0') + ' ';
+        }
+        return digits.trim();
+      }
+    };
+
+    // ==========================================
+    // 1. APP STATE, AUTH & BACKGROUND PUSH
+    // ==========================================
+    const socket = io();
+    let myDisplayName = '';
+    let myUsernameKey = '';
+    let activeChat = null;
+    let friends = [];
+    let groups = [];
+    let allStatuses = [];
+    const chatHistory = {};
+    const unreadCounts = {};
+    const pinnedByChat = {};
+    let typingTimeout;
+    let replyingTo = null;
+    let editingMsgId = null;
+    let pendingDeleteMsg = null;
+    let viewOnceMode = false;
+
+    const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+    const msgInput = document.getElementById('msg-input');
+    const micBtn = document.getElementById('mic-btn');
+    const sendBtn = document.getElementById('send-btn');
+    const attachBtn = document.getElementById('attach-btn');
+    const mediaInput = document.getElementById('media-input');
+    const recordingBar = document.getElementById('recording-bar');
+    const recTimer = document.getElementById('rec-timer');
+
+    let mediaRecorder = null, audioChunks = [], recInterval = null, recSeconds = 0, shouldSendRecording = false;
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = '='.repeat((4 - base64String.length % 4) % 4);
+      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const rawData = atob(base64);
+      return Uint8Array.from([...rawData].map(char => char.charCodeAt(0)));
+    }
+
+    async function enableBackgroundPush(silent = false) {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        if (!silent) alert('Background Push is not supported in this browser.');
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        if (!silent) alert('Please allow notifications in browser settings.');
+        return;
+      }
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const res = await fetch('/vapid-public-key');
+        const { publicKey } = await res.json();
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey)
+        });
+        socket.emit('save_push_subscription', sub.toJSON());
+        if (!silent) alert('🔔 Lock-screen background push notifications enabled!');
+      } catch (e) {
+        if (!silent) alert('Could not subscribe to background push.');
+      }
+    }
+
+    function openKeyBackupModal() {
+      document.getElementById('backup-passphrase').value = '';
+      document.getElementById('key-backup-modal').style.display = 'flex';
+    }
+
+    async function exportEncryptedKeyBackup() {
+      const pass = document.getElementById('backup-passphrase').value.trim();
+      if (pass.length < 6) return alert('Enter a recovery passphrase of at least 6 characters.');
+      const jsonStr = await E2EE.exportKeyBundle(myUsernameKey, pass);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `e2ee-key-${myUsernameKey}.json`;
+      a.click();
+    }
+
+    async function importEncryptedKeyBackup(event) {
+      const file = event.target.files[0];
+      const pass = document.getElementById('backup-passphrase').value.trim();
+      if (!file) return;
+      if (pass.length < 6) return alert('Enter the recovery passphrase first before selecting the file.');
+      try {
+        const text = await file.text();
+        const pubJwk = await E2EE.importKeyBundle(myUsernameKey, text, pass);
+        socket.emit('publish_public_key', pubJwk);
+        document.getElementById('key-backup-modal').style.display = 'none';
+        alert('✅ Key restored! Reloading history...');
+        if (activeChat) socket.emit('load_history', { chatType: activeChat.type, targetId: activeChat.id });
+      } catch (e) {
+        alert('❌ Failed to restore key: Wrong passphrase or invalid file.');
+      }
+      event.target.value = '';
+    }
+
+    function attemptAuth(username, pin) {
+      document.getElementById('auth-error').textContent = '';
+      socket.emit('auth', { username, pin });
+    }
+
+    function loginFromInput() {
+      const username = document.getElementById('username-input').value.trim();
+      const pin = document.getElementById('pin-input').value.trim();
+      if (!username || !/^\d{4}$/.test(pin)) {
+        document.getElementById('auth-error').textContent = 'Enter a name and a 4-digit numeric PIN.';
+        return;
+      }
+      localStorage.setItem('messenger_creds', JSON.stringify({ username, pin }));
+      attemptAuth(username, pin);
+    }
+
+    function logout() {
+      localStorage.removeItem('messenger_creds');
+      location.reload();
+    }
+
+    async function flushOfflineOutbox() {
+      if (!socket.connected) return;
+      const queued = await LocalStore.getAllOutbox();
+      for (const item of queued) {
+        socket.emit('send_message', item);
+        await LocalStore.removeOutbox(item.id);
+      }
+    }
+
+    socket.on('auth_success', async ({ username, displayName, avatarUrl }) => {
+      myUsernameKey = username;
+      myDisplayName = displayName;
+
+      const pubJwk = await E2EE.initIdentity(myUsernameKey);
+      socket.emit('publish_public_key', pubJwk);
+      enableBackgroundPush(true);
+
+      document.getElementById('me-name').textContent = myDisplayName;
+      renderAvatar(document.getElementById('my-avatar'), displayName, avatarUrl);
+      document.getElementById('login-screen').style.display = 'none';
+      document.getElementById('app-screen').style.display = 'flex';
+      document.getElementById('offline-banner').style.display = 'none';
+
+      await flushOfflineOutbox();
+      if (activeChat) socket.emit('load_history', { chatType: activeChat.type, targetId: activeChat.id });
+    });
+
+    socket.on('auth_error', (msg) => {
+      localStorage.removeItem('messenger_creds');
+      document.getElementById('auth-error').textContent = msg;
+      document.getElementById('login-screen').style.display = 'flex';
+      document.getElementById('app-screen').style.display = 'none';
+    });
+
+    socket.on('connect', () => {
+      document.getElementById('offline-banner').style.display = 'none';
+      const saved = localStorage.getItem('messenger_creds');
+      if (saved) {
+        try {
+          const { username, pin } = JSON.parse(saved);
+          if (username && pin) attemptAuth(username, pin);
+        } catch (e) { localStorage.removeItem('messenger_creds'); }
+      }
+    });
+
+    socket.on('disconnect', () => {
+      document.getElementById('offline-banner').style.display = 'block';
+    });
+
+    document.getElementById('pin-input').addEventListener('input', (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); });
+    document.getElementById('pin-input').addEventListener('keypress', (e) => { if (e.key === 'Enter') loginFromInput(); });
+    document.getElementById('username-input').addEventListener('keypress', (e) => { if (e.key === 'Enter') document.getElementById('pin-input').focus(); });
+
+    function triggerNotification(title, body) {
+      if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+        new Notification(title, { body });
+      }
+    }
+
+    async function getAesKeyForChat(chatType, targetId) {
+      if (chatType === 'group') {
+        const grp = groups.find(g => g.id === targetId);
+        if (!grp || !grp.encryptedGroupKey) return null;
+
+        const cacheKey = `${targetId}:${grp.encryptedGroupKey.slice(0, 24)}`;
+        if (E2EE.groupKeyCache.has(cacheKey)) return E2EE.groupKeyCache.get(cacheKey);
+
+        const senderFriend = grp.keySender === myUsernameKey
+          ? { publicKey: E2EE.myPublicJwk }
+          : friends.find(f => f.username === grp.keySender);
+        if (!senderFriend || !senderFriend.publicKey) return null;
+
+        const wrapKey = await E2EE.getSharedAesKey(grp.keySender, senderFriend.publicKey);
+        const unwrapped = await E2EE.decryptJson(wrapKey, grp.encryptedGroupKey);
+        if (!unwrapped || !unwrapped.rawKey) return null;
+
+        const groupAes = await E2EE.importGroupKey(unwrapped.rawKey);
+        E2EE.groupKeyCache.set(cacheKey, groupAes);
+        return groupAes;
+      } else {
+        const friend = friends.find(f => f.username === targetId.toLowerCase());
+        if (!friend || !friend.publicKey) return null;
+        return E2EE.getSharedAesKey(friend.username, friend.publicKey);
+      }
+    }
+
+    async function decryptMessageObject(msg) {
+      if (msg.deleted || !msg.ciphertext) return msg;
+      const partnerId = msg.chatType === 'group' ? msg.to : (msg.from === myUsernameKey ? msg.to : msg.from);
+      const aesKey = await getAesKeyForChat(msg.chatType, partnerId);
+      const plain = await E2EE.decryptJson(aesKey, msg.ciphertext);
+      if (plain) {
+        msg.text = plain.text || '';
+        msg.replyTo = plain.replyTo || null;
+        msg.mimeType = plain.mimeType || null;
+      }
+      return msg;
+    }
+
+    // ==========================================
+    // 2. SIDEBAR, TABS, STATUS & GROUP ROTATION
+    // ==========================================
+    function switchSidebarTab(tab) {
+      document.getElementById('tab-chats').classList.toggle('active', tab === 'chats');
+      document.getElementById('tab-status').classList.toggle('active', tab === 'status');
+      document.getElementById('chat-list').style.display = tab === 'chats' ? 'block' : 'none';
+      document.getElementById('status-list').style.display = tab === 'status' ? 'block' : 'none';
+      if (tab === 'status') renderStatusList();
+    }
+
+    function renderAvatar(el, name, avatarUrl, isGroup = false) {
+      if (avatarUrl) el.innerHTML = `<img src="${avatarUrl}" />`;
+      else el.textContent = isGroup ? '👥' : (name ? name[0].toUpperCase() : '?');
+    }
+
+    document.getElementById('avatar-input').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const formData = new FormData();
+      formData.append('media', file);
+      const res = await fetch('/upload', { method: 'POST', body: formData });
+      const data = await res.json();
+      if (res.ok && data.mediaUrl) {
+        renderAvatar(document.getElementById('my-avatar'), myDisplayName, data.mediaUrl);
+        socket.emit('update_avatar', data.mediaUrl);
+      }
+    });
+
+    function formatLastSeen(isoStr) {
+      if (!isoStr) return 'Offline';
+      return `Last seen ${new Date(isoStr).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    }
+
+    socket.on('unread_summary', (dmMap) => {
+      Object.entries(dmMap).forEach(([sender, count]) => { unreadCounts[`dm:${sender}`] = count; });
+      renderSidebar();
+    });
+
+    socket.on('user_list', (allUsers) => {
+      friends = allUsers.filter(u => u.username !== myUsernameKey);
+      renderSidebar();
+      updateHeaderStatus();
+    });
+
+    socket.on('group_list', (myGroups) => {
+      groups = myGroups;
+      if (activeChat && activeChat.type === 'group' && !groups.some(g => g.id === activeChat.id)) {
+        closeMobileChat();
+        document.getElementById('messages').style.display = 'none';
+        document.getElementById('chat-form').style.display = 'none';
+        document.getElementById('header-controls').style.display = 'none';
+        document.getElementById('empty-state').style.display = 'flex';
+      }
+      renderSidebar();
+      updateHeaderStatus();
+    });
+
+    socket.on('status_list', (list) => {
+      allStatuses = list;
+      renderStatusList();
+    });
+
+    function renderSidebar() {
+      const list = document.getElementById('chat-list');
+      list.innerHTML = '';
+
+      if (groups.length > 0) {
+        const grpHeader = document.createElement('div');
+        grpHeader.className = 'section-label';
+        grpHeader.textContent = 'Encrypted Groups';
+        list.appendChild(grpHeader);
+
+        groups.forEach(g => {
+          const key = `group:${g.id}`;
+          const isActive = activeChat && activeChat.type === 'group' && activeChat.id === g.id;
+          const unread = unreadCounts[key] || 0;
+          const item = document.createElement('div');
+          item.className = `chat-item ${isActive ? 'active' : ''}`;
+          item.innerHTML = `
+            <div class="chat-item-info">
+              <div class="avatar">👥</div>
+              <div style="overflow:hidden;">
+                <div class="chat-item-title">🔐 ${g.name}</div>
+                <div class="chat-item-sub">${g.members.length} members</div>
+              </div>
+            </div>
+            ${unread > 0 ? `<span class="badge">${unread}</span>` : ''}
+          `;
+          item.onclick = () => selectChat('group', g.id, g.name);
+          list.appendChild(item);
+        });
+      }
+
+      const dmHeader = document.createElement('div');
+      dmHeader.className = 'section-label';
+      dmHeader.textContent = 'Friends';
+      list.appendChild(dmHeader);
+
+      if (friends.length === 0) {
+        list.innerHTML += '<div style="padding:16px; color:#8696a0; font-size:13px;">Waiting for friends to register...</div>';
+        return;
+      }
+
+      friends.forEach(f => {
+        const key = `dm:${f.username}`;
+        const isActive = activeChat && activeChat.type === 'dm' && activeChat.id === f.username;
+        const unread = unreadCounts[key] || 0;
+        const item = document.createElement('div');
+        item.className = `chat-item ${isActive ? 'active' : ''}`;
+        item.innerHTML = `
+          <div class="chat-item-info">
+            <div class="avatar">${f.avatarUrl ? `<img src="${f.avatarUrl}" />` : f.displayName[0].toUpperCase()}</div>
+            <div style="overflow:hidden;">
+              <div class="chat-item-title">${f.displayName} ${f.online ? '<span class="dot-online">●</span>' : ''}</div>
+              <div class="chat-item-sub">${f.online ? 'Online' : formatLastSeen(f.lastSeen)}</div>
+            </div>
+          </div>
+          ${unread > 0 ? `<span class="badge">${unread}</span>` : ''}
+        `;
+        item.onclick = () => selectChat('dm', f.username, f.displayName);
+        list.appendChild(item);
+      });
+    }
+
+    function renderStatusList() {
+      const list = document.getElementById('status-list');
+      list.innerHTML = `
+        <div class="chat-item" onclick="document.getElementById('status-modal').style.display='flex'">
+          <div class="chat-item-info">
+            <div class="avatar" style="background:#00a884; color:#111b21;">+</div>
+            <div>
+              <div class="chat-item-title">My Status</div>
+              <div class="chat-item-sub">Tap to add 24h update</div>
+            </div>
+          </div>
+        </div>
+        <div class="section-label">Recent Updates (24h)</div>
+      `;
+
+      if (allStatuses.length === 0) {
+        list.innerHTML += '<div style="padding:16px; color:#8696a0; font-size:13px;">No active stories right now.</div>';
+        return;
+      }
+
+      allStatuses.forEach(st => {
+        const item = document.createElement('div');
+        item.className = 'chat-item';
+        const timeStr = new Date(st.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        item.innerHTML = `
+          <div class="chat-item-info">
+            <div class="avatar status-ring">${st.displayName[0].toUpperCase()}</div>
+            <div>
+              <div class="chat-item-title">${st.username === myUsernameKey ? 'My Status' : st.displayName}</div>
+              <div class="chat-item-sub">Today at ${timeStr}</div>
+            </div>
+          </div>
+        `;
+        item.onclick = () => openStory(st);
+        list.appendChild(item);
+      });
+    }
+
+    async function submitStatus() {
+      const text = document.getElementById('status-text-input').value.trim();
+      const file = document.getElementById('status-file-input').files[0];
+      if (!text && !file) return;
+
+      let mediaUrl = null;
+      if (file) {
+        const fd = new FormData();
+        fd.append('media', file);
+        const res = await fetch('/upload', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (res.ok) mediaUrl = data.mediaUrl;
+      }
+
+      socket.emit('post_status', { text, mediaUrl, bgColor: '#005c4b' });
+      document.getElementById('status-text-input').value = '';
+      document.getElementById('status-file-input').value = '';
+      document.getElementById('status-modal').style.display = 'none';
+    }
+
+    function openStory(st) {
+      document.getElementById('story-author').textContent = st.displayName;
+      const body = document.getElementById('story-body');
+      body.innerHTML = '';
+      if (st.mediaUrl) body.innerHTML += `<img src="${st.mediaUrl}" />`;
+      if (st.text) body.innerHTML += `<div>${st.text}</div>`;
+
+      const viewersBar = document.getElementById('story-viewers-bar');
+      if (st.username === myUsernameKey) {
+        viewersBar.textContent = `👁️ Viewed by (${st.viewers.length}): ${st.viewers.join(', ') || 'No one yet'}`;
+      } else {
+        viewersBar.textContent = '';
+        socket.emit('view_status', st.id);
+      }
+      document.getElementById('story-content').style.background = st.bgColor || '#202c33';
+      document.getElementById('story-viewer').style.display = 'flex';
+    }
+    function closeStoryViewer() { document.getElementById('story-viewer').style.display = 'none'; }
+
+    async function buildWrappedGroupMemberKeys(memberUsernames) {
+      const groupAesKey = await E2EE.generateGroupAesKey();
+      const rawKeyB64 = await E2EE.exportGroupKey(groupAesKey);
+
+      const memberKeys = {};
+      const selfWrapKey = await E2EE.getSharedAesKey(myUsernameKey, E2EE.myPublicJwk);
+      memberKeys[myUsernameKey] = await E2EE.encryptJson(selfWrapKey, { rawKey: rawKeyB64 });
+
+      for (const memberUsername of memberUsernames) {
+        if (memberUsername === myUsernameKey) continue;
+        const friend = friends.find(f => f.username === memberUsername);
+        if (friend && friend.publicKey) {
+          const memberWrapKey = await E2EE.getSharedAesKey(memberUsername, friend.publicKey);
+          memberKeys[memberUsername] = await E2EE.encryptJson(memberWrapKey, { rawKey: rawKeyB64 });
+        }
+      }
+      return memberKeys;
+    }
+
+    function openGroupModal() {
+      const checklist = document.getElementById('group-members-checklist');
+      const readyFriends = friends.filter(f => f.publicKey);
+      checklist.innerHTML = readyFriends.length === 0
+        ? '<div style="font-size:13px; color:#8696a0;">No friends with encryption keys registered yet.</div>'
+        : readyFriends.map(f => `<label style="display:flex;align-items:center;gap:10px;font-size:14px;"><input type="checkbox" value="${f.username}" /> ${f.displayName}</label>`).join('');
+      document.getElementById('new-group-name').value = '';
+      document.getElementById('group-modal').style.display = 'flex';
+    }
+    function closeGroupModal() { document.getElementById('group-modal').style.display = 'none'; }
+
+    async function submitCreateGroup() {
+      const name = document.getElementById('new-group-name').value.trim();
+      const checked = Array.from(document.querySelectorAll('#group-members-checklist input:checked')).map(cb => cb.value);
+      if (!name || checked.length === 0) return alert('Enter a group name and select at least 1 friend.');
+
+      const memberKeys = await buildWrappedGroupMemberKeys(checked);
+      socket.emit('create_group', { name, memberKeys });
+      closeGroupModal();
+    }
+
+    function openGroupManageModal() {
+      if (!activeChat || activeChat.type !== 'group') return;
+      const grp = groups.find(g => g.id === activeChat.id);
+      if (!grp) return;
+
+      const checklist = document.getElementById('manage-members-checklist');
+      const readyFriends = friends.filter(f => f.publicKey);
+      checklist.innerHTML = readyFriends.map(f => {
+        const isIn = grp.members.includes(f.username);
+        return `<label style="display:flex;align-items:center;gap:10px;font-size:14px;"><input type="checkbox" value="${f.username}" ${isIn ? 'checked' : ''} /> ${f.displayName}</label>`;
+      }).join('');
+      document.getElementById('group-manage-modal').style.display = 'flex';
+    }
+
+    async function submitUpdateGroupMembers() {
+      if (!activeChat || activeChat.type !== 'group') return;
+      const checked = Array.from(document.querySelectorAll('#manage-members-checklist input:checked')).map(cb => cb.value);
+      if (checked.length === 0) return alert('Select at least 1 friend.');
+
+      const memberKeys = await buildWrappedGroupMemberKeys(checked);
+      socket.emit('update_group_members', { groupId: activeChat.id, memberKeys });
+      document.getElementById('group-manage-modal').style.display = 'none';
+    }
+
+    // ==========================================
+    // 3. CHAT SELECTION, SAFETY NUMBER & PINNING
+    // ==========================================
+    async function selectChat(type, id, title) {
+      activeChat = { type, id, title };
+      const chatKey = `${type}:${id}`;
+      unreadCounts[chatKey] = 0;
+      clearContextBanner();
+
+      document.getElementById('active-chat-name').textContent = title;
+      document.getElementById('header-controls').style.display = 'flex';
+      document.getElementById('audio-call-btn').style.display = type === 'dm' ? 'inline-block' : 'none';
+      document.getElementById('video-call-btn').style.display = type === 'dm' ? 'inline-block' : 'none';
+
+      const grp = type === 'group' ? groups.find(g => g.id === id) : null;
+      document.getElementById('group-manage-btn').style.display = (grp && grp.createdBy === myUsernameKey) ? 'inline-block' : 'none';
+
+      document.getElementById('empty-state').style.display = 'none';
+      document.getElementById('messages').style.display = 'flex';
+      document.getElementById('chat-form').style.display = 'flex';
+      document.getElementById('app-screen').classList.add('in-chat');
+
+      updateHeaderStatus();
+      renderPinnedBanner();
+      renderSidebar();
+
+      // Instant render from IndexedDB cache while fresh server messages load
+      const cached = await LocalStore.loadChatHistory(chatKey);
+      if (cached && !chatHistory[chatKey]) {
+        chatHistory[chatKey] = cached;
+        renderMessages();
+      }
+
+      socket.emit('load_history', { chatType: type, targetId: id });
+      msgInput.focus();
+    }
+
+    function closeMobileChat() {
+      activeChat = null;
+      document.getElementById('app-screen').classList.remove('in-chat');
+    }
+
+    function updateHeaderStatus() {
+      if (!activeChat) return;
+      const avatarEl = document.getElementById('active-avatar');
+      const subEl = document.getElementById('chat-subtitle');
+      if (activeChat.type === 'group') {
+        renderAvatar(avatarEl, activeChat.title, null, true);
+        const grp = groups.find(g => g.id === activeChat.id);
+        subEl.textContent = grp ? `${grp.members.length} members • E2EE` : 'Encrypted Group';
+      } else {
+        const friend = friends.find(f => f.username === activeChat.id);
+        renderAvatar(avatarEl, activeChat.title, friend ? friend.avatarUrl : null, false);
+        subEl.textContent = friend && friend.online ? 'Online' : formatLastSeen(friend ? friend.lastSeen : null);
+      }
+    }
+
+    async function showSafetyNumber() {
+      if (!activeChat || activeChat.type !== 'dm') return;
+      const friend = friends.find(f => f.username === activeChat.id);
+      if (!friend || !friend.publicKey) return;
+      const code = await E2EE.computeSafetyNumber(friend.publicKey);
+      document.getElementById('safety-number-box').textContent = code;
+      document.getElementById('safety-modal').style.display = 'flex';
+    }
+
+    function toggleSearch() {
+      const bar = document.getElementById('search-bar');
+      const input = document.getElementById('search-input');
+      if (bar.style.display === 'flex') { bar.style.display = 'none'; input.value = ''; renderMessages(); }
+      else { bar.style.display = 'flex'; input.focus(); }
+    }
+
+    function pinMessage(msg) {
+      if (!activeChat) return;
+      socket.emit('pin_message', { chatType: activeChat.type, to: activeChat.id, messageId: msg.id });
+    }
+    function unpinMessage() {
+      if (!activeChat) return;
+      socket.emit('pin_message', { chatType: activeChat.type, to: activeChat.id, messageId: null });
+    }
+    function renderPinnedBanner() {
+      if (!activeChat) return;
+      const chatKey = `${activeChat.type}:${activeChat.id}`;
+      const pin = pinnedByChat[chatKey];
+      const banner = document.getElementById('pinned-banner');
+      if (pin) {
+        const targetMsg = (chatHistory[chatKey] || []).find(m => m.id === pin.message_id);
+        const preview = targetMsg && targetMsg.text ? targetMsg.text : 'Encrypted pinned message';
+        document.getElementById('pinned-text').textContent = `${pin.pinned_by}: ${preview}`;
+        banner.style.display = 'flex';
+      } else {
+        banner.style.display = 'none';
+      }
+    }
+    function jumpToPinned() {
+      if (!activeChat) return;
+      const pin = pinnedByChat[`${activeChat.type}:${activeChat.id}`];
+      if (pin) scrollToMessage(pin.message_id);
+    }
+
+    function openDeleteModal(msg) {
+      pendingDeleteMsg = msg;
+      const isMine = msg.from === myUsernameKey && !msg.deleted;
+      document.getElementById('del-everyone-btn').style.display = isMine ? 'block' : 'none';
+      document.getElementById('delete-modal').style.display = 'flex';
+    }
+    function closeDeleteModal() { pendingDeleteMsg = null; document.getElementById('delete-modal').style.display = 'none'; }
+    function confirmDelete(scope) {
+      if (!pendingDeleteMsg || !activeChat) return;
+      socket.emit('delete_message', { chatType: activeChat.type, to: activeChat.id, messageId: pendingDeleteMsg.id, scope });
+      closeDeleteModal();
+    }
+
+    function toggleViewOnce() {
+      viewOnceMode = !viewOnceMode;
+      document.getElementById('view-once-toggle').classList.toggle('active', viewOnceMode);
+    }
+
+    async function openViewOnceMedia(msg) {
+      if (!activeChat || msg.viewOnceOpened) return;
+      if (msg.from === myUsernameKey) {
+        alert('You sent this View-Once media. Only the recipient can open it.');
+        return;
+      }
+
+      const aesKey = await getAesKeyForChat(msg.chatType, activeChat.id);
+      const blobUrl = await E2EE.decryptMediaUrl(aesKey, msg.mediaUrl, msg.mediaIv, msg.mimeType || (msg.mediaType === 'video' ? 'video/mp4' : 'image/jpeg'));
+
+      const container = document.getElementById('view-once-container');
+      container.innerHTML = msg.mediaType === 'video'
+        ? `<video src="${blobUrl}" controls autoplay style="max-width:100%; max-height:75vh; border-radius:10px;"></video>`
+        : `<img src="${blobUrl}" style="max-width:100%; max-height:75vh; border-radius:10px;" oncontextmenu="return false;" />`;
+      document.getElementById('view-once-modal').style.display = 'flex';
+
+      socket.emit('open_view_once', { chatType: activeChat.type, to: activeChat.id, messageId: msg.id });
+    }
+
+    function closeViewOnceModal() {
+      document.getElementById('view-once-container').innerHTML = '';
+      document.getElementById('view-once-modal').style.display = 'none';
+    }
+
+    function startReply(msg) {
+      editingMsgId = null;
+      let previewText = msg.text;
+      if (!previewText && msg.mediaType) {
+        previewText = msg.viewOnce ? '① View-once media' : msg.mediaType === 'image' ? '📷 Photo' : msg.mediaType === 'video' ? '🎥 Video' : '🎤 Voice note';
+      }
+      replyingTo = { id: msg.id, senderName: msg.from === myUsernameKey ? 'You' : msg.fromName, previewText };
+      document.getElementById('banner-title').textContent = `Replying to ${replyingTo.senderName}`;
+      document.getElementById('banner-text').textContent = replyingTo.previewText;
+      document.getElementById('context-banner').style.display = 'flex';
+      msgInput.focus();
+    }
+
+    function startEdit(msg) {
+      replyingTo = null;
+      editingMsgId = msg.id;
+      document.getElementById('banner-title').textContent = 'Editing encrypted message';
+      document.getElementById('banner-text').textContent = msg.text;
+      document.getElementById('context-banner').style.display = 'flex';
+      msgInput.value = msg.text;
+      updateActionButton();
+      msgInput.focus();
+    }
+
+    function clearContextBanner() {
+      replyingTo = null;
+      editingMsgId = null;
+      document.getElementById('context-banner').style.display = 'none';
+    }
+
+    function toggleReaction(messageId, emoji) {
+      if (!activeChat) return;
+      socket.emit('toggle_reaction', { chatType: activeChat.type, to: activeChat.id, messageId, emoji });
+    }
+
+    function scrollToMessage(messageId) {
+      const targetRow = document.getElementById(`row-${messageId}`);
+      if (!targetRow) return;
+      targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      targetRow.classList.add('highlight');
+      setTimeout(() => targetRow.classList.remove('highlight'), 1400);
+    }
+
+    // ==========================================
+    // 4. DECRYPT & RENDER MESSAGES
+    // ==========================================
+    socket.on('chat_history', async ({ chatKey, messages, pinned }) => {
+      const decryptedList = await Promise.all(messages.map(m => decryptMessageObject(m)));
+      chatHistory[chatKey] = decryptedList;
+      pinnedByChat[chatKey] = pinned;
+      LocalStore.saveChatHistory(chatKey, decryptedList);
+      if (activeChat && `${activeChat.type}:${activeChat.id}` === chatKey) {
+        renderPinnedBanner();
+        renderMessages();
+      }
+    });
+
+    function linkify(text) {
+      const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return escaped.replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+    }
+
+    async function renderMessages() {
+      if (!activeChat) return;
+      const chatKey = `${activeChat.type}:${activeChat.id}`;
+      const messagesDiv = document.getElementById('messages');
+      const query = document.getElementById('search-input').value.trim().toLowerCase();
+      messagesDiv.innerHTML = '';
+
+      const notice = document.createElement('div');
+      notice.className = 'e2ee-notice';
+      notice.innerHTML = activeChat.type === 'dm'
+        ? '🔐 Messages and calls are end-to-end encrypted. Tap to verify safety number.'
+        : '🔐 Group messages are end-to-end encrypted with a shared rotating group key.';
+      if (activeChat.type === 'dm') notice.onclick = showSafetyNumber;
+      messagesDiv.appendChild(notice);
+
+      let msgs = chatHistory[chatKey] || [];
+      if (query) msgs = msgs.filter(m => !m.deleted && m.text && m.text.toLowerCase().includes(query));
+
+      const aesKey = await getAesKeyForChat(activeChat.type, activeChat.id);
+
+      for (const msg of msgs) {
+        const isMine = msg.from === myUsernameKey;
+        const row = document.createElement('div');
+        row.className = `msg-row ${isMine ? 'mine' : 'theirs'}`;
+        row.id = `row-${msg.id}`;
+
+        if (msg.deleted) {
+          row.innerHTML = `
+            <div class="msg ${isMine ? 'mine' : 'theirs'}">
+              ${!isMine && activeChat.type === 'group' ? `<div class="group-sender">${msg.fromName}</div>` : ''}
+              <div class="msg-text deleted-text">🚫 This message was deleted</div>
+              <div class="meta"><span>${msg.timestamp}</span></div>
+            </div>
+            <div class="msg-actions">
+              <button type="button" class="act-btn danger del-btn" title="Delete for me">🗑️</button>
+            </div>
+          `;
+          row.querySelector('.del-btn').onclick = () => openDeleteModal(msg);
+          messagesDiv.appendChild(row);
+          continue;
+        }
+
+        const senderHeader = !isMine && activeChat.type === 'group' ? `<div class="group-sender">${msg.fromName}</div>` : '';
+        const quoteHtml = msg.replyTo ? `
+          <div class="quoted-msg" onclick="scrollToMessage('${msg.replyTo.id}')">
+            <div class="quoted-sender">${msg.replyTo.senderName}</div>
+            <div class="quoted-text">${msg.replyTo.previewText}</div>
+          </div>
+        ` : '';
+
+        let mediaHtml = '';
+        if (msg.viewOnce) {
+          mediaHtml = msg.viewOnceOpened
+            ? `<div class="view-once-pill opened">① Opened</div>`
+            : `<div class="view-once-pill vo-trigger">① Encrypted ${msg.mediaType === 'video' ? 'Video' : 'Photo'} (Tap to view once)</div>`;
+        } else if (msg.mediaUrl && msg.mediaIv && aesKey) {
+          const placeholderId = `media-${msg.id}`;
+          mediaHtml = `<div id="${placeholderId}" style="font-size:12px; color:#8696a0; padding:6px;">🔓 Decrypting media...</div>`;
+          E2EE.decryptMediaUrl(aesKey, msg.mediaUrl, msg.mediaIv, msg.mimeType || 'application/octet-stream')
+            .then(blobUrl => {
+              const slot = document.getElementById(placeholderId);
+              if (!slot) return;
+              if (msg.mediaType === 'video') slot.outerHTML = `<video src="${blobUrl}" controls class="chat-media"></video>`;
+              else if (msg.mediaType === 'audio') slot.outerHTML = `<audio src="${blobUrl}" controls class="chat-audio"></audio>`;
+              else slot.outerHTML = `<img src="${blobUrl}" class="chat-media" onclick="window.open('${blobUrl}', '_blank')" />`;
+            })
+            .catch(() => {
+              const slot = document.getElementById(placeholderId);
+              if (slot) slot.textContent = '⚠️ Media encrypted with previous key';
+            });
+        }
+
+        const reactionValues = Object.values(msg.reactions || {});
+        const hasReactions = reactionValues.length > 0;
+        const reactionPillHtml = hasReactions ? `<div class="reaction-pill">${reactionValues.join(' ')}</div>` : '';
+
+        const actionsHtml = `
+          <div class="msg-actions">
+            ${EMOJIS.map(e => `<button type="button" class="emoji-opt" data-emoji="${e}">${e}</button>`).join('')}
+            <button type="button" class="act-btn reply-btn" title="Reply">↩</button>
+            <button type="button" class="act-btn pin-btn" title="Pin">📌</button>
+            ${isMine && msg.text ? `<button type="button" class="act-btn edit-btn" title="Edit">✏️</button>` : ''}
+            <button type="button" class="act-btn danger del-btn" title="Delete">🗑️</button>
+          </div>
+        `;
+
+        const tickHtml = isMine && activeChat.type === 'dm'
+          ? (msg.pending ? '<span class="ticks">🕒</span>' : `<span class="ticks ${msg.read ? 'read' : ''}">✓✓</span>`)
+          : '';
+
+        const bubbleHtml = `
+          <div class="msg ${isMine ? 'mine' : 'theirs'} ${hasReactions ? 'has-reaction' : ''}">
+            ${senderHeader}
+            ${quoteHtml}
+            ${mediaHtml}
+            ${msg.text ? `<div class="msg-text">${linkify(msg.text)}</div>` : ''}
+            <div class="meta">
+              ${msg.expiresAt ? '<span>⏳</span>' : ''}
+              ${msg.edited ? '<span>edited</span>' : ''}
+              <span>${msg.timestamp}</span>
+              ${tickHtml}
+            </div>
+            ${reactionPillHtml}
+          </div>
+        `;
+
+        row.innerHTML = isMine ? (actionsHtml + bubbleHtml) : (bubbleHtml + actionsHtml);
+
+        const voBtn = row.querySelector('.vo-trigger');
+        if (voBtn) voBtn.onclick = (e) => { e.stopPropagation(); openViewOnceMedia(msg); };
+
+        row.querySelectorAll('.emoji-opt').forEach(btn => {
+          btn.onclick = (e) => { e.stopPropagation(); row.classList.remove('show-actions'); toggleReaction(msg.id, btn.dataset.emoji); };
+        });
+        row.querySelector('.reply-btn').onclick = (e) => { e.stopPropagation(); row.classList.remove('show-actions'); startReply(msg); };
+        row.querySelector('.pin-btn').onclick = (e) => { e.stopPropagation(); row.classList.remove('show-actions'); pinMessage(msg); };
+        if (row.querySelector('.edit-btn')) {
+          row.querySelector('.edit-btn').onclick = (e) => { e.stopPropagation(); row.classList.remove('show-actions'); startEdit(msg); };
+        }
+        row.querySelector('.del-btn').onclick = (e) => { e.stopPropagation(); row.classList.remove('show-actions'); openDeleteModal(msg); };
+
+        const bubbleEl = row.querySelector('.msg');
+        bubbleEl.ondblclick = () => startReply(msg);
+        bubbleEl.onclick = (e) => {
+          if (['IMG', 'VIDEO', 'AUDIO', 'A'].includes(e.target.tagName)) return;
+          document.querySelectorAll('.msg-row.show-actions').forEach(r => { if (r !== row) r.classList.remove('show-actions'); });
+          row.classList.toggle('show-actions');
+        };
+
+        messagesDiv.appendChild(row);
+
+        if (!isMine && activeChat.type === 'dm' && !msg.read && socket.connected) {
+          msg.read = true;
+          socket.emit('mark_read', { to: msg.from, messageId: msg.id });
+        }
+      }
+
+      messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+
+    // ==========================================
+    // 5. ENCRYPT, OFFLINE-QUEUE & SEND MESSAGES
+    // ==========================================
+    function updateActionButton() {
+      if (msgInput.value.trim().length > 0) { micBtn.style.display = 'none'; sendBtn.style.display = 'block'; }
+      else { sendBtn.style.display = 'none'; micBtn.style.display = 'flex'; }
+    }
+
+    document.getElementById('chat-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = msgInput.value.trim();
+      if (!text || !activeChat) return;
+
+      const aesKey = await getAesKeyForChat(activeChat.type, activeChat.id);
+      if (!aesKey) return alert('Waiting for recipient encryption key...');
+
+      if (editingMsgId) {
+        const target = (chatHistory[`${activeChat.type}:${activeChat.id}`] || []).find(m => m.id === editingMsgId);
+        const newCiphertext = await E2EE.encryptJson(aesKey, {
+          text,
+          replyTo: target ? target.replyTo : null,
+          mimeType: target ? target.mimeType : null
+        });
+        socket.emit('edit_message', { chatType: activeChat.type, to: activeChat.id, messageId: editingMsgId, newCiphertext });
+      } else {
+        const msgId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const ciphertext = await E2EE.encryptJson(aesKey, { text, replyTo: replyingTo });
+        const wirePayload = {
+          chatType: activeChat.type,
+          to: activeChat.id,
+          ciphertext,
+          ttlSeconds: Number(document.getElementById('ttl-select').value),
+          id: msgId
+        };
+
+        if (socket.connected) {
+          socket.emit('send_message', wirePayload);
+        } else {
+          // Offline Outbox: render optimistically with clock tick and queue in IndexedDB
+          await LocalStore.enqueueOutbox(wirePayload);
+          const chatKey = `${activeChat.type}:${activeChat.id}`;
+          if (!chatHistory[chatKey]) chatHistory[chatKey] = [];
+          chatHistory[chatKey].push({
+            id: msgId,
+            chatType: activeChat.type,
+            from: myUsernameKey,
+            fromName: myDisplayName,
+            to: activeChat.id,
+            text,
+            replyTo: replyingTo,
+            pending: true,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          });
+          renderMessages();
+        }
+      }
+
+      if (socket.connected) socket.emit('typing', { chatType: activeChat.type, to: activeChat.id, isTyping: false });
+      msgInput.value = '';
+      clearContextBanner();
+      updateActionButton();
+    });
+
+    msgInput.addEventListener('input', () => {
+      updateActionButton();
+      if (!activeChat || !socket.connected) return;
+      socket.emit('typing', { chatType: activeChat.type, to: activeChat.id, isTyping: true });
+      clearTimeout(typingTimeout);
+      typingTimeout = setTimeout(() => socket.emit('typing', { chatType: activeChat.type, to: activeChat.id, isTyping: false }), 1200);
+    });
+
+    async function encryptUploadAndSendMedia(fileOrBlob, allowViewOnce = false) {
+      const aesKey = await getAesKeyForChat(activeChat.type, activeChat.id);
+      if (!aesKey) return alert('Recipient encryption key unavailable.');
+
+      const mimeType = fileOrBlob.type || 'application/octet-stream';
+      let mediaType = 'image';
+      if (mimeType.startsWith('video/')) mediaType = 'video';
+      if (mimeType.startsWith('audio/')) mediaType = 'audio';
+
+      const rawBuf = await fileOrBlob.arrayBuffer();
+      const { encryptedBlob, ivB64 } = await E2EE.encryptBinary(aesKey, rawBuf);
+      const ciphertext = await E2EE.encryptJson(aesKey, { text: '', replyTo: replyingTo, mimeType });
+
+      const formData = new FormData();
+      formData.append('media', encryptedBlob, 'encrypted.bin');
+
+      try {
+        const res = await fetch('/upload', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (res.ok && data.mediaUrl) {
+          socket.emit('send_message', {
+            chatType: activeChat.type,
+            to: activeChat.id,
+            ciphertext,
+            mediaUrl: data.mediaUrl,
+            mediaType,
+            mediaIv: ivB64,
+            viewOnce: allowViewOnce && viewOnceMode,
+            ttlSeconds: Number(document.getElementById('ttl-select').value),
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+          });
+          if (allowViewOnce && viewOnceMode) toggleViewOnce();
+          clearContextBanner();
+        }
+      } catch (err) { alert('Encrypted upload failed'); }
+    }
+
+    attachBtn.addEventListener('click', () => { if (activeChat) mediaInput.click(); });
+    mediaInput.addEventListener('change', async () => {
+      const file = mediaInput.files[0];
+      if (!file || !activeChat) return;
+      attachBtn.disabled = true; attachBtn.textContent = '…';
+      await encryptUploadAndSendMedia(file, true);
+      attachBtn.disabled = false; attachBtn.textContent = '+';
+      mediaInput.value = '';
+    });
+
+    micBtn.addEventListener('click', async () => {
+      if (!activeChat) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        audioChunks = []; shouldSendRecording = false;
+        mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) audioChunks.push(e.data); };
+        mediaRecorder.onstop = async () => {
+          stream.getTracks().forEach(t => t.stop());
+          clearInterval(recInterval);
+          recordingBar.style.display = 'none';
+          attachBtn.style.display = 'flex';
+          document.getElementById('view-once-toggle').style.display = 'flex';
+          msgInput.style.display = 'block';
+          updateActionButton();
+          if (shouldSendRecording && audioChunks.length > 0) {
+            await encryptUploadAndSendMedia(new Blob(audioChunks, { type: 'audio/webm' }), false);
+          }
+        };
+        mediaRecorder.start();
+        attachBtn.style.display = 'none';
+        document.getElementById('view-once-toggle').style.display = 'none';
+        msgInput.style.display = 'none';
+        micBtn.style.display = 'none';
+        recordingBar.style.display = 'flex';
+        recSeconds = 0; recTimer.textContent = '0:00';
+        recInterval = setInterval(() => {
+          recSeconds++;
+          recTimer.textContent = `${Math.floor(recSeconds / 60)}:${String(recSeconds % 60).padStart(2, '0')}`;
+        }, 1000);
+      } catch (err) { alert('Microphone access denied or requires HTTPS.'); }
+    });
+
+    document.getElementById('cancel-rec-btn').onclick = () => { shouldSendRecording = false; if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop(); };
+    document.getElementById('send-rec-btn').onclick = () => { shouldSendRecording = true; if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop(); };
+
+    // ==========================================
+    // 6. WEBRTC CALLING (RINGTONE + CAMERA FLIP + SCREEN SHARE)
+    // ==========================================
+    let peerConn = null, localStream = null, screenStream = null, callPartnerKey = null, pendingOffer = null;
+    let currentCallType = 'video', currentFacingMode = 'user', isScreenSharing = false;
+    let iceCandidateQueue = [], ringtoneInterval = null;
+
+    const rtcConfig = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+        { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+        { urls: 'turns:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+      ]
+    };
+
+    function startRingtone() {
+      stopRingtone();
+      const playPulse = () => {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          const ctx = new AudioCtx();
+          const osc1 = ctx.createOscillator(), osc2 = ctx.createOscillator(), gain = ctx.createGain();
+          osc1.frequency.value = 440; osc2.frequency.value = 480; gain.gain.value = 0.15;
+          osc1.connect(gain); osc2.connect(gain); gain.connect(ctx.destination);
+          osc1.start(); osc2.start();
+          setTimeout(() => { osc1.stop(); osc2.stop(); ctx.close(); }, 900);
+        } catch (e) {}
+      };
+      playPulse();
+      ringtoneInterval = setInterval(playPulse, 2200);
+    }
+
+    function stopRingtone() {
+      if (ringtoneInterval) { clearInterval(ringtoneInterval); ringtoneInterval = null; }
+    }
+
+    async function flushIceQueue() {
+      if (!peerConn || !peerConn.remoteDescription) return;
+      while (iceCandidateQueue.length > 0) {
+        const cand = iceCandidateQueue.shift();
+        try { await peerConn.addIceCandidate(new RTCIceCandidate(cand)); } catch (e) {}
+      }
+    }
+
+    async function startCall(callType) {
+      if (!activeChat || activeChat.type !== 'dm') return;
+      currentCallType = callType;
+      currentFacingMode = 'user';
+      isScreenSharing = false;
+      callPartnerKey = activeChat.id;
+      iceCandidateQueue = [];
+
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: callType === 'video' ? { facingMode: currentFacingMode } : false
+        });
+        document.getElementById('local-video').srcObject = localStream;
+        document.getElementById('local-video').style.display = callType === 'video' ? 'block' : 'none';
+        document.getElementById('flip-cam-btn').style.display = callType === 'video' ? 'flex' : 'none';
+        document.getElementById('screen-share-btn').style.display = (callType === 'video' && navigator.mediaDevices.getDisplayMedia) ? 'flex' : 'none';
+
+        setupPeerConnection(callPartnerKey);
+        localStream.getTracks().forEach(track => peerConn.addTrack(track, localStream));
+
+        const offer = await peerConn.createOffer();
+        await peerConn.setLocalDescription(offer);
+        socket.emit('call_offer', { to: callPartnerKey, offer, callType });
+
+        document.getElementById('call-partner-name').textContent = activeChat.title;
+        document.getElementById('call-status-text').textContent = `Ringing (${callType})...`;
+        document.getElementById('incoming-call-controls').style.display = 'none';
+        document.getElementById('active-call-controls').style.display = 'flex';
+        document.getElementById('call-overlay').style.display = 'flex';
+      } catch (err) {
+        alert('Camera/Mic access denied or requires HTTPS.');
+        cleanupCall();
+      }
+    }
+
+    function setupPeerConnection(targetUser) {
+      peerConn = new RTCPeerConnection(rtcConfig);
+      peerConn.onicecandidate = (e) => {
+        if (e.candidate) socket.emit('call_ice_candidate', { to: targetUser, candidate: e.candidate });
+      };
+      peerConn.ontrack = (e) => {
+        const remoteVid = document.getElementById('remote-video');
+        if (remoteVid.srcObject !== e.streams[0]) {
+          remoteVid.srcObject = e.streams[0];
+          remoteVid.play().catch(() => {});
+        }
+        document.getElementById('call-status-text').textContent = 'Connected (Encrypted)';
+      };
+      peerConn.oniceconnectionstatechange = () => {
+        if (!peerConn) return;
+        const state = peerConn.iceConnectionState;
+        if (state === 'connected' || state === 'completed') document.getElementById('call-status-text').textContent = 'Connected (Encrypted)';
+        else if (state === 'failed') document.getElementById('call-status-text').textContent = 'Connection failed';
+      };
+    }
+
+    socket.on('incoming_call', ({ from, fromName, offer, callType }) => {
+      if (peerConn || pendingOffer) { socket.emit('call_end', { to: from, reason: 'User is busy' }); return; }
+      callPartnerKey = from; pendingOffer = offer; currentCallType = callType;
+      currentFacingMode = 'user'; isScreenSharing = false; iceCandidateQueue = [];
+
+      document.getElementById('call-partner-name').textContent = fromName;
+      document.getElementById('call-status-text').textContent = `Incoming ${callType} call...`;
+      document.getElementById('local-video').style.display = 'none';
+      document.getElementById('incoming-call-controls').style.display = 'flex';
+      document.getElementById('active-call-controls').style.display = 'none';
+      document.getElementById('call-overlay').style.display = 'flex';
+
+      startRingtone();
+      if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]);
+      triggerNotification(`Incoming ${callType} call`, `${fromName} is calling you`);
+    });
+
+    async function acceptIncomingCall() {
+      stopRingtone();
+      if (!pendingOffer || !callPartnerKey) return;
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: currentCallType === 'video' ? { facingMode: currentFacingMode } : false
+        });
+        document.getElementById('local-video').srcObject = localStream;
+        document.getElementById('local-video').style.display = currentCallType === 'video' ? 'block' : 'none';
+        document.getElementById('flip-cam-btn').style.display = currentCallType === 'video' ? 'flex' : 'none';
+        document.getElementById('screen-share-btn').style.display = (currentCallType === 'video' && navigator.mediaDevices.getDisplayMedia) ? 'flex' : 'none';
+
+        setupPeerConnection(callPartnerKey);
+        localStream.getTracks().forEach(track => peerConn.addTrack(track, localStream));
+
+        await peerConn.setRemoteDescription(new RTCSessionDescription(pendingOffer));
+        await flushIceQueue();
+
+        const answer = await peerConn.createAnswer();
+        await peerConn.setLocalDescription(answer);
+        socket.emit('call_answer', { to: callPartnerKey, answer });
+        pendingOffer = null;
+
+        document.getElementById('incoming-call-controls').style.display = 'none';
+        document.getElementById('active-call-controls').style.display = 'flex';
+        document.getElementById('call-status-text').textContent = 'Connecting...';
+      } catch (err) {
+        alert('Could not access mic/camera.');
+        rejectIncomingCall();
+      }
+    }
+
+    async function flipCallCamera() {
+      if (!peerConn || !localStream || currentCallType !== 'video') return;
+      currentFacingMode = currentFacingMode === 'user' ? 'environment' : 'user';
+      try {
+        const newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: currentFacingMode } });
+        const newVideoTrack = newStream.getVideoTracks()[0];
+        const sender = peerConn.getSenders().find(s => s.track && s.track.kind === 'video');
+        if (sender) await sender.replaceTrack(newVideoTrack);
+
+        localStream.getVideoTracks().forEach(t => { t.stop(); localStream.removeTrack(t); });
+        localStream.addTrack(newVideoTrack);
+        document.getElementById('local-video').srcObject = localStream;
+      } catch (e) {
+        alert('Unable to switch camera on this device.');
+      }
+    }
+
+    async function toggleScreenShare() {
+      if (!peerConn || currentCallType !== 'video') return;
+      const sender = peerConn.getSenders().find(s => s.track && s.track.kind === 'video');
+      if (!sender) return;
+
+      if (!isScreenSharing) {
+        try {
+          screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+          const screenTrack = screenStream.getVideoTracks()[0];
+          await sender.replaceTrack(screenTrack);
+          document.getElementById('local-video').srcObject = screenStream;
+          document.getElementById('screen-share-btn').style.background = '#00a884';
+          isScreenSharing = true;
+          screenTrack.onended = () => { if (isScreenSharing) toggleScreenShare(); };
+        } catch (e) {}
+      } else {
+        if (screenStream) screenStream.getTracks().forEach(t => t.stop());
+        screenStream = null;
+        const camTrack = localStream ? localStream.getVideoTracks()[0] : null;
+        if (camTrack) await sender.replaceTrack(camTrack);
+        document.getElementById('local-video').srcObject = localStream;
+        document.getElementById('screen-share-btn').style.background = '#2a3942';
+        isScreenSharing = false;
+      }
+    }
+
+    function rejectIncomingCall() {
+      stopRingtone();
+      if (callPartnerKey) socket.emit('call_end', { to: callPartnerKey, reason: 'Call declined' });
+      cleanupCall();
+    }
+
+    function endActiveCall() {
+      stopRingtone();
+      if (callPartnerKey) socket.emit('call_end', { to: callPartnerKey, reason: 'Call ended' });
+      cleanupCall();
+    }
+
+    socket.on('call_answered', async ({ answer }) => {
+      if (peerConn) {
+        await peerConn.setRemoteDescription(new RTCSessionDescription(answer));
+        await flushIceQueue();
+        document.getElementById('call-status-text').textContent = 'Connecting media...';
+      }
+    });
+
+    socket.on('call_ice_candidate', async ({ candidate }) => {
+      if (!candidate) return;
+      if (peerConn && peerConn.remoteDescription) {
+        try { await peerConn.addIceCandidate(new RTCIceCandidate(candidate)); } catch (e) {}
+      } else {
+        iceCandidateQueue.push(candidate);
+      }
+    });
+
+    socket.on('call_ended', ({ reason }) => {
+      stopRingtone();
+      document.getElementById('call-status-text').textContent = reason;
+      setTimeout(cleanupCall, 900);
+    });
+
+    function toggleCallAudio() {
+      if (!localStream) return;
+      const track = localStream.getAudioTracks()[0];
+      if (track) { track.enabled = !track.enabled; document.getElementById('mute-audio-btn').style.background = track.enabled ? '#2a3942' : '#f15c6d'; }
+    }
+
+    function toggleCallVideo() {
+      if (!localStream) return;
+      const track = localStream.getVideoTracks()[0];
+      if (track) { track.enabled = !track.enabled; document.getElementById('toggle-video-btn').style.background = track.enabled ? '#2a3942' : '#f15c6d'; }
+    }
+
+    function cleanupCall() {
+      stopRingtone();
+      if (localStream) localStream.getTracks().forEach(t => t.stop());
+      if (screenStream) screenStream.getTracks().forEach(t => t.stop());
+      if (peerConn) peerConn.close();
+      localStream = null; screenStream = null; peerConn = null; callPartnerKey = null; pendingOffer = null; iceCandidateQueue = [];
+      isScreenSharing = false;
+      document.getElementById('screen-share-btn').style.background = '#2a3942';
+      document.getElementById('remote-video').srcObject = null;
+      document.getElementById('local-video').srcObject = null;
+      document.getElementById('call-overlay').style.display = 'none';
+    }
+
+    // ==========================================
+    // 7. REAL-TIME MESSAGE EVENTS
+    // ==========================================
+    function getChatKeyFromPayload(msg) {
+      if (msg.chatType === 'group') return `group:${msg.to}`;
+      return `dm:${msg.from === myUsernameKey ? msg.to : msg.from}`;
+    }
+
+    socket.on('receive_message', async (rawMsg) => {
+      const msg = await decryptMessageObject(rawMsg);
+      const chatKey = getChatKeyFromPayload(msg);
+      if (!chatHistory[chatKey]) chatHistory[chatKey] = [];
+
+      const existingIdx = chatHistory[chatKey].findIndex(m => m.id === msg.id);
+      if (existingIdx !== -1) chatHistory[chatKey][existingIdx] = msg;
+      else chatHistory[chatKey].push(msg);
+
+      LocalStore.saveChatHistory(chatKey, chatHistory[chatKey]);
+
+      if (activeChat && `${activeChat.type}:${activeChat.id}` === chatKey) renderMessages();
+      else if (msg.from !== myUsernameKey) {
+        unreadCounts[chatKey] = (unreadCounts[chatKey] || 0) + 1;
+        renderSidebar();
+      }
+
+      if (msg.from !== myUsernameKey) {
+        triggerNotification(msg.fromName, '🔐 New encrypted message');
+      }
+    });
+
+    socket.on('view_once_burned', ({ chatType, from, to, messageId }) => {
+      const chatKey = chatType === 'group' ? `group:${to}` : `dm:${from === myUsernameKey ? to : from}`;
+      const target = (chatHistory[chatKey] || []).find(m => m.id === messageId);
+      if (target) {
+        target.viewOnceOpened = true; target.mediaUrl = null;
+        LocalStore.saveChatHistory(chatKey, chatHistory[chatKey]);
+        if (activeChat && `${activeChat.type}:${activeChat.id}` === chatKey) renderMessages();
+      }
+    });
+
+    socket.on('message_edited', async ({ chatType, from, to, messageId, newCiphertext }) => {
+      const chatKey = chatType === 'group' ? `group:${to}` : `dm:${from === myUsernameKey ? to : from}`;
+      const target = (chatHistory[chatKey] || []).find(m => m.id === messageId);
+      if (target) {
+        target.ciphertext = newCiphertext;
+        target.edited = true;
+        await decryptMessageObject(target);
+        LocalStore.saveChatHistory(chatKey, chatHistory[chatKey]);
+        if (activeChat && `${activeChat.type}:${activeChat.id}` === chatKey) renderMessages();
+      }
+    });
+
+    socket.on('message_deleted_everyone', ({ chatType, from, to, messageId }) => {
+      const chatKey = chatType === 'group' ? `group:${to}` : `dm:${from === myUsernameKey ? to : from}`;
+      const target = (chatHistory[chatKey] || []).find(m => m.id === messageId);
+      if (target) {
+        target.deleted = true; target.text = ''; target.ciphertext = ''; target.mediaUrl = null;
+        LocalStore.saveChatHistory(chatKey, chatHistory[chatKey]);
+        if (activeChat && `${activeChat.type}:${activeChat.id}` === chatKey) renderMessages();
+      }
+    });
+
+    socket.on('message_deleted_me', ({ chatType, to, messageId }) => {
+      const chatKey = `${chatType}:${to}`;
+      if (chatHistory[chatKey]) {
+        chatHistory[chatKey] = chatHistory[chatKey].filter(m => m.id !== messageId);
+        LocalStore.saveChatHistory(chatKey, chatHistory[chatKey]);
+        if (activeChat && `${activeChat.type}:${activeChat.id}` === chatKey) renderMessages();
+      }
+    });
+
+    socket.on('message_expired', ({ chatId, messageId }) => {
+      [`dm:${chatId}`, `group:${chatId}`].forEach(key => {
+        if (chatHistory[key]) {
+          chatHistory[key] = chatHistory[key].filter(m => m.id !== messageId);
+          LocalStore.saveChatHistory(key, chatHistory[key]);
+          if (activeChat && `${activeChat.type}:${activeChat.id}` === key) renderMessages();
+        }
+      });
+    });
+
+    socket.on('pin_updated', ({ chatType, from, to, pinned }) => {
+      const chatKey = chatType === 'group' ? `group:${to}` : `dm:${from === myUsernameKey ? to : from}`;
+      pinnedByChat[chatKey] = pinned;
+      if (activeChat && `${activeChat.type}:${activeChat.id}` === chatKey) renderPinnedBanner();
+    });
+
+    socket.on('reaction_updated', ({ chatType, from, to, messageId, reactions }) => {
+      const chatKey = chatType === 'group' ? `group:${to}` : `dm:${from === myUsernameKey ? to : from}`;
+      const target = (chatHistory[chatKey] || []).find(m => m.id === messageId);
+      if (target) {
+        target.reactions = reactions;
+        LocalStore.saveChatHistory(chatKey, chatHistory[chatKey]);
+        if (activeChat && `${activeChat.type}:${activeChat.id}` === chatKey) renderMessages();
+      }
+    });
+
+    socket.on('message_read_ack', ({ from, messageId }) => {
+      const target = (chatHistory[`dm:${from}`] || []).find(m => m.id === messageId);
+      if (target) { target.read = true; if (activeChat && `${activeChat.type}:${activeChat.id}` === `dm:${from}`) renderMessages(); }
+    });
+
+    socket.on('conversation_read_ack', ({ by }) => {
+      (chatHistory[`dm:${by}`] || []).forEach(m => { if (m.from === myUsernameKey) m.read = true; });
+      if (activeChat && `${activeChat.type}:${activeChat.id}` === `dm:${by}`) renderMessages();
+    });
+
+    socket.on('user_typing', ({ chatKey, fromName, isTyping }) => {
+      if (activeChat && `${activeChat.type}:${activeChat.id}` === chatKey) {
+        if (isTyping) document.getElementById('chat-subtitle').textContent = activeChat.type === 'group' ? `${fromName} is typing...` : 'typing...';
+        else updateHeaderStatus();
+      }
+    });
+  </script>
+</body>
+</html>
